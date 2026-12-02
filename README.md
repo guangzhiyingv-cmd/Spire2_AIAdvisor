@@ -26,6 +26,8 @@
 
 **更新或卸载**时先退出游戏。用新版安装包运行安装器，主菜单选 **1** 更新。选 **2** 并按提示确认即可卸载。更多操作说明见 ZIP 内的 `安装资源/安装与使用.md`。
 
+开发者在 Mac 上接手项目时，可按交接指南获取源码、构建两个游戏分支并制作安装包。[Mac 开发交接 README](README-Mac.md)
+
 ## 许可与来源
 
 本项目的原创代码采用 [MIT 许可证](LICENSE)。模型、字体、依赖及其他第三方内容遵循各自的许可，详见[来源说明](licenses/SOURCES.txt)、[SpireNet 声明](spirenet/NOTICE.txt)和 [AlphaDefect 声明](NOTICE-AlphaDefect.md)。
