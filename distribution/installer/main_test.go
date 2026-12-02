@@ -1,12 +1,78 @@
 package main
 
 import (
+	"bufio"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
+	"os/user"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 )
+
+func TestCacheAccess(t *testing.T) {
+	cache := join(t.TempDir(), "模型 缓存")
+	for i := 0; i < 2; i++ {
+		if err := prepareCache(cache); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, folder := range []string{cache, join(cache, "models", "AlphaDefect")} {
+		left, err := filepath.Glob(join(folder, ".advisor-access-*"))
+		if err != nil || len(left) != 0 {
+			t.Fatalf("cache probes remain: %v, %v", left, err)
+		}
+	}
+}
+
+func TestCachePermissionConsent(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cache := join(root, "SpireCoach")
+	if err := os.Mkdir(cache, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS == "windows" {
+		account, err := user.Current()
+		if err != nil {
+			t.Fatal(err)
+		}
+		// As the owner we can change the ACL, but cannot create files until
+		// the installer's scoped grant succeeds.
+		out, err := exec.Command("icacls", cache, "/inheritance:r", "/grant:r", "*"+account.Uid+":(RX)").CombinedOutput()
+		if err != nil {
+			t.Fatalf("configure test ACL: %v: %s", err, out)
+		}
+		t.Cleanup(func() { exec.Command("icacls", cache, "/reset").Run() })
+	} else {
+		if os.Geteuid() == 0 {
+			t.Skip("root bypasses owner permissions")
+		}
+		if err := os.Chmod(cache, 0500); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { os.Chmod(cache, 0700) })
+	}
+	previous := scanner
+	t.Cleanup(func() { scanner = previous })
+	scanner = bufio.NewScanner(strings.NewReader("\n"))
+	if err := prepareCache(cache); !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("declined grant: %v", err)
+	}
+	if err := checkCacheAccess(cache); !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("permissions changed after cancellation: %v", err)
+	}
+	scanner = bufio.NewScanner(strings.NewReader("1\n"))
+	if err := prepareCache(cache); err != nil {
+		t.Fatalf("accepted grant: %v", err)
+	}
+}
 
 // Exercise the macOS install layout without depending on a live Steam library.
 func TestMacSteamLibrary(t *testing.T) {

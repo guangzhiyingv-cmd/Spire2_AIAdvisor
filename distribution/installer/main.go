@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -406,7 +407,8 @@ func updateMod(bin, resources, id string, owned files, install bool) error {
 			if exists {
 				if restore := os.Rename(backup, dst); restore != nil {
 					keepBackup = true
-					return fmt.Errorf("恢复失败，原文件保存在 %s：%w", backup, restore)
+					// Installation must stop for recovery, even on a permission error.
+					return fmt.Errorf("恢复失败，原文件保存在 %s：%v", backup, restore)
 				}
 			}
 			return err
@@ -414,6 +416,142 @@ func updateMod(bin, resources, id string, owned files, install bool) error {
 	}
 	return nil
 }
+
+// RuntimeFiles.Initialize uses Godot's user://SpireCoach. The game uses
+// SlayTheSpire2 under Roaming AppData (Windows) or Application Support (Mac).
+func checkCacheAccess(cache string) error {
+	for _, dir := range []string{cache, join(cache, "models", "AlphaDefect")} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			return err
+		}
+		probe, err := os.CreateTemp(dir, ".advisor-access-*")
+		if err != nil {
+			return err
+		}
+		if _, err := probe.Write([]byte{1}); err != nil {
+			_ = probe.Close()
+			_ = os.Remove(probe.Name())
+			return err
+		}
+		if err := probe.Close(); err != nil {
+			_ = os.Remove(probe.Name())
+			return err
+		}
+		if _, err := os.ReadFile(probe.Name()); err != nil {
+			_ = os.Remove(probe.Name())
+			return err
+		}
+		if err := os.Remove(probe.Name()); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func permissionFolder(fallback string, err error) string {
+	path := fallback
+	var fileErr *os.PathError
+	if errors.As(err, &fileErr) {
+		path = fileErr.Path
+	}
+	for {
+		if info, e := os.Stat(path); e == nil && info.IsDir() {
+			return path
+		}
+		parent := filepath.Dir(path)
+		if parent == path {
+			return fallback
+		}
+		path = parent
+	}
+}
+
+func grantCacheAccess(folder string) error {
+	if runtime.GOOS == "windows" {
+		account, err := user.Current()
+		if err != nil {
+			return err
+		}
+		return exec.Command(join(os.Getenv("SystemRoot"), "System32", "icacls.exe"), folder,
+			"/grant", "*"+account.Uid+":(OI)(CI)M", "/L").Run()
+	}
+	info, err := os.Stat(folder)
+	if err != nil {
+		return err
+	}
+	return os.Chmod(folder, info.Mode()|0700)
+}
+
+func prepareCache(cache string) error {
+	probe := func() error { return checkCacheAccess(cache) }
+	err := probe()
+	if !errors.Is(err, fs.ErrPermission) {
+		return err
+	}
+	folder := permissionFolder(cache, err)
+	// Only change an existing, non-redirected model cache directory. Parents
+	// such as the game save directory require the player's system settings.
+	real, resolveErr := filepath.EvalSymlinks(folder)
+	if resolveErr == nil && real == folder && (folder == cache || folder == join(cache, "models") || folder == join(cache, "models", "AlphaDefect")) {
+		fmt.Println("模型缓存拒绝访问：", folder)
+		if ask("允许为当前账户补齐此文件夹的读写权限？输入 1 允许，回车取消：") != "1" {
+			return err
+		}
+		if err := grantCacheAccess(folder); err != nil {
+			fmt.Println("自动调整权限失败：", err)
+		}
+	}
+	return withFolderAccess(cache, probe)
+}
+
+func openPermissions(dir string) error {
+	if runtime.GOOS == "windows" {
+		// Pass the path as data, including spaces and shell metacharacters.
+		const showProperties = `
+Add-Type -Namespace Win32 -Name Shell -MemberDefinition @'
+[System.Runtime.InteropServices.DllImport("shell32.dll", CharSet=System.Runtime.InteropServices.CharSet.Unicode, ExactSpelling=true)]
+public static extern bool SHObjectProperties(System.IntPtr hwnd, uint type, string path, string page);
+'@
+if (-not [Win32.Shell]::SHObjectProperties([IntPtr]::Zero, 2, $env:ADVISOR_PERMISSION_FOLDER, $null)) { exit 1 }`
+		cmd := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-STA", "-Command", showProperties)
+		cmd.Env = append(os.Environ(), "ADVISOR_PERMISSION_FOLDER="+dir)
+		return cmd.Run()
+	}
+	const showInfo = `on run argv
+	set targetFolder to POSIX file (item 1 of argv) as alias
+	tell application "Finder"
+		open information window of targetFolder
+		activate
+	end tell
+end run`
+	return exec.Command("/usr/bin/osascript", "-e", showInfo, dir).Run()
+}
+
+func withFolderAccess(dir string, operation func() error) error {
+	for {
+		err := operation()
+		if !errors.Is(err, fs.ErrPermission) {
+			return err
+		}
+		folder := permissionFolder(dir, err)
+		fmt.Printf("系统拒绝访问：%v\n文件夹：%s\n", err, folder)
+		if ask("输入 1 打开文件夹权限设置，回车取消安装：") != "1" {
+			return err
+		}
+		if runtime.GOOS == "windows" {
+			fmt.Println("在「属性 → 安全」中为玩游戏的账户允许所需的访问。读取安装包需要「读取和执行」，安装和模型缓存目录需要「修改」。")
+		} else {
+			fmt.Println("在「显示简介 → 共享与权限」中为玩游戏的账户设置权限。安装包需要读取，安装和模型缓存目录需要读与写。")
+		}
+		if openErr := openPermissions(folder); openErr != nil {
+			fmt.Printf("无法打开系统窗口，请手动打开上面的文件夹设置权限：%v\n", openErr)
+		}
+		if ask("调整后输入 1 重新检查，回车取消安装：") != "1" {
+			return err
+		}
+	}
+}
+
 func run() error {
 	exe, err := os.Executable()
 	if err != nil {
@@ -451,8 +589,28 @@ func run() error {
 	if choice != "1" && choice != "2" {
 		return errors.New("选项无效")
 	}
+	if choice == "1" {
+		config, err := os.UserConfigDir()
+		if err != nil {
+			return fmt.Errorf("无法定位当前玩家的模型缓存：%w", err)
+		}
+		cache := join(config, "SlayTheSpire2", "SpireCoach")
+		fmt.Printf("安装需要读取随包模型、写入游戏模组目录 %s，并读写当前玩家的模型缓存 %s。\n", join(bin, "mods"), cache)
+		if ask("允许安装器访问这些文件夹？输入 1 允许，回车取消：") != "1" {
+			return nil
+		}
+		if err := prepareCache(cache); err != nil {
+			return fmt.Errorf("模型缓存访问检查失败：%w", err)
+		}
+	}
 	lock := join(bin, ".ai-advisor-install-lock")
-	if err = os.Mkdir(lock, 0700); err != nil {
+	acquire := func() error { return os.Mkdir(lock, 0700) }
+	if choice == "1" {
+		err = withFolderAccess(bin, acquire)
+	} else {
+		err = acquire()
+	}
+	if err != nil {
 		return fmt.Errorf("无法开始操作。请检查目录权限或其他安装器；若上次异常退出，可在关闭安装器后移除 %s：%w", lock, err)
 	}
 	defer os.Remove(lock)
@@ -466,7 +624,13 @@ func run() error {
 		fmt.Println("卸载完成。")
 		return nil
 	}
-	found, err := findBase(join(bin, "mods"), libs, b.BaseVersion)
+	mods := join(bin, "mods")
+	var found []dependency
+	err = withFolderAccess(mods, func() error {
+		var scanErr error
+		found, scanErr = findBase(mods, libs, b.BaseVersion)
+		return scanErr
+	})
 	if err != nil {
 		return err
 	}
@@ -496,7 +660,7 @@ func run() error {
 			if len(found) > 0 && !strings.EqualFold(found[0].path, join(bin, "mods", base)) {
 				return errors.New("已有其他位置的 BaseLib，请先更新或移除该副本，再安装随包版本")
 			}
-			if err = updateMod(bin, resources, base, b.Files[base], true); err != nil {
+			if err = withFolderAccess(mods, func() error { return updateMod(bin, resources, base, b.Files[base], true) }); err != nil {
 				return err
 			}
 			fmt.Printf("已安装 BaseLib %s。\n", b.BaseVersion)
@@ -505,7 +669,7 @@ func run() error {
 		}
 	}
 	fmt.Println("正在复制并校验模组、模型和运行环境……")
-	if err = updateMod(bin, resources, advisor, b.Files[advisor], true); err != nil {
+	if err = withFolderAccess(mods, func() error { return updateMod(bin, resources, advisor, b.Files[advisor], true) }); err != nil {
 		return err
 	}
 	fmt.Println("安装完成。请启动游戏，在模组列表中确认启用。")
