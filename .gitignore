@@ -1,0 +1,7 @@
+**/bin/
+**/obj/
+__pycache__/
+*.pyc
+/release/
+/杀戮尖塔2-MOD封面-得意黑.png
+/卡牌选取率查询-轻毛玻璃.png

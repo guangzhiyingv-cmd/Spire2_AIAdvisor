@@ -1,0 +1,23 @@
+<Project>
+  <!-- The released encoder reads game fields directly. Only the compiler receives
+       the publicized reference. Players always run the original game assembly. -->
+  <PropertyGroup>
+    <EncoderPublicizer>$(MSBuildThisFileDirectory)Publicizer/Publicizer.csproj</EncoderPublicizer>
+    <EncoderSts2>$(MSBuildProjectDirectory)/obj/spirenet-reference/sts2.dll</EncoderSts2>
+    <EncoderDotnet>$([System.IO.Path]::GetFullPath('$(MSBuildSDKsPath)/../../../dotnet$(ExecutableExtension)'))</EncoderDotnet>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Remove="SpireNetEncoding/Publicizer/**/*.cs" />
+    <Reference Update="sts2"><HintPath>$(EncoderSts2)</HintPath></Reference>
+    <ProjectReference Include="$(EncoderPublicizer)" ReferenceOutputAssembly="false" Private="false" />
+  </ItemGroup>
+  <Target Name="PrepareSpireNetGameReference" BeforeTargets="ResolveAssemblyReferences"
+          DependsOnTargets="ResolveProjectReferences"
+          Inputs="$(GameDir)/sts2.dll;$(MSBuildThisFileDirectory)Publicizer/Program.cs"
+          Outputs="$(EncoderSts2)">
+    <MSBuild Projects="$(EncoderPublicizer)" Targets="GetTargetPath" Properties="Configuration=$(Configuration)">
+      <Output TaskParameter="TargetOutputs" ItemName="SpireNetPublicizerFile" />
+    </MSBuild>
+    <Exec Command="&quot;$(EncoderDotnet)&quot; &quot;@(SpireNetPublicizerFile)&quot; &quot;$(GameDir)/sts2.dll&quot; &quot;$(EncoderSts2)&quot;" />
+  </Target>
+</Project>

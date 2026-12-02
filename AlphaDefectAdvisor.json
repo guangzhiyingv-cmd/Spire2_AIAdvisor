@@ -1,0 +1,17 @@
+{
+  "id": "AlphaDefectAdvisor",
+  "name": "AI决策学习",
+  "author": "AI Decision Tutor · models by YuuLuo / SpireNet and AlphaDefect",
+  "description": "单人和联机 AI 决策建议。默认使用 SpireNet v2.1，在角色设置中选择 AlphaDefect 可按需下载权重。各角色可独立选择模型，默认按 F7 切换全程接管、按 F8 切换战斗接管，两个快捷键均可修改。在主菜单或对局暂停菜单打开「卡牌选取率查询」，可按角色、幕和楼层查看选牌统计，并在卡牌详情中查看逐层选取率。",
+  "version": "2.8.1",
+  "min_game_version": "0.114.0",
+  "has_pck": true,
+  "has_dll": true,
+  "affects_gameplay": false,
+  "dependencies": [
+    {
+      "id": "BaseLib",
+      "min_version": "3.4.8"
+    }
+  ]
+}

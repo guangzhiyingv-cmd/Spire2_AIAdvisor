@@ -1,0 +1,403 @@
+using Godot;
+using Godot.NativeInterop;
+using MegaCrit.Sts2.Core.Localization;
+using MegaCrit.Sts2.Core.Localization.Fonts;
+
+namespace AlphaDefectAdvisor;
+
+internal sealed partial class AdvisorInputLayer : CanvasLayer
+{
+    static readonly StringName InputCallback = nameof(_Input);
+    protected override bool HasGodotClassMethod(in godot_string_name method) =>
+        method == InputCallback || base.HasGodotClassMethod(in method);
+    internal Action<InputEvent>? OnInput;
+    public override void _Input(InputEvent input) => OnInput?.Invoke(input);
+}
+
+internal sealed class AdvisorPanel
+{
+    readonly SceneTree tree;
+    readonly Font sharedBodyFont;
+    readonly AdvisorInputLayer layer = new() { Layer = 90 };
+    const int DefaultWidth = 600, MinWidth = 260, Edge = 8, Margin = 18, Density = 2;
+    float preferredWidth = DefaultWidth, preferredHeight; // Zero height follows the current text.
+    Vector2I resizeEdge;
+    Rect2 startRect;
+    Vector2 dragDelta;
+    readonly ScrollContainer scroll = new() {
+        HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled,
+        MouseFilter = Control.MouseFilterEnum.Pass, FollowFocus = false };
+    readonly Control body = new() { MouseFilter = Control.MouseFilterEnum.Ignore };
+    readonly Panel panel = new() { MouseFilter = Control.MouseFilterEnum.Stop };
+    readonly Label context;
+    readonly Label best;
+    readonly Label others;
+    readonly ColorRect metricRule = new() { Color=new Color("739d8970"), MouseFilter=Control.MouseFilterEnum.Ignore };
+    readonly MetricGroup mainMetrics, workerMetrics;
+    readonly Button fold;
+    readonly HSlider speed = new() { Name = "RunPilotSpeed", MinValue = 0, MaxValue = 29, Step = 1,
+        FocusMode = Control.FocusModeEnum.None, MouseFilter = Control.MouseFilterEnum.Stop, Visible = false };
+    readonly Label pace, cardPause;
+    ReviewPause reviewPause;
+    float transparency;
+    public ulong ActionInterval => (ulong)(3000 - 100 * speed.Value);
+    readonly ConfigFile settings = new();
+    const string SettingsPath = "user://alphadefect_advisor.cfg";
+    bool moving, compact;
+    LocManager? locale;
+    (string Scene, string Primary, string Other)? displayed;
+
+    public AdvisorPanel(SceneTree scene, Action<InputEvent> onInput)
+    {
+        tree = scene;
+        layer.OnInput = onInput;
+        scene.Root.AddChild(layer);
+        layer.SetProcessInput(true);
+        // The font mod updates this shared game resource and handles mixed-script spacing.
+        sharedBodyFont = ResourceLoader.Load<Font>("res://themes/kreon_regular_shared.tres");
+        panel.Theme = new Theme();
+        panel.Theme.SetFont("font", "Label", sharedBodyFont);
+        panel.Theme.SetFont("font", "Button", sharedBodyFont);
+        layer.AddChild(panel);
+        var skin = new StyleBoxFlat { BgColor = new Color("14211e"), BorderColor = new Color("739d89") };
+        skin.SetBorderWidthAll(1);
+        skin.SetCornerRadiusAll(12);
+        panel.AddThemeStyleboxOverride("panel", skin);
+        panel.AddChild(scroll);
+        scroll.AddChild(body);
+        context = AddLabel(panel, 17, "e0f2e7");
+        pace = AddLabel(panel,16,"e0f2e7");
+        pace.Visible = false;
+        cardPause = AddLabel(panel,20,"ffe7aa");
+        cardPause.Name = "CardReviewPause";
+        cardPause.Visible = false;
+        panel.AddChild(speed);
+        best = AddLabel(body, 24, "ffe7aa");
+        others = AddLabel(body, 19, "f0f5f1");
+        body.AddChild(metricRule);
+        mainMetrics = new(this, ("游戏主线程（近 2 秒）","Game main thread (last 2 s)"), [
+            ("采集与显示","Observe + display"), ("单次峰值","Peak per check"), ("托管分配","Allocations"),
+            ("局面检查次数","Position checks"), ("推理请求次数","Inference requests")]);
+        workerMetrics = new(this, ("推理进程","Inference worker"), [
+            ("CPU（单核）","CPU (one core)"), ("常驻内存","Resident memory"), ("线程数","Threads"),
+            ("最近一次推理","Last inference"), ("模型加载","Model load")]);
+
+        fold = new Button { Text = "−", Flat = true, Size = new(36, 30),
+            FocusMode = Control.FocusModeEnum.None, TooltipText = "折叠 / 展开" };
+        panel.AddChild(fold);
+        fold.Pressed += () => {
+            compact = !compact;
+            fold.Text = compact ? "+" : "−";
+            Layout();
+        };
+        panel.GuiInput += HandleInput;
+        settings.Load(SettingsPath);
+        speed.Value = (double)settings.GetValue("pilot","speed",21d);
+        speed.ValueChanged += _ => { RefreshPace(); Layout(); };
+        speed.DragEnded += _ => {
+            settings.SetValue("pilot","speed",speed.Value);
+            settings.Save(SettingsPath);
+        };
+        preferredWidth = (float)settings.GetValue("panel", "width", (float)DefaultWidth);
+        preferredHeight = (float)settings.GetValue("panel", "height", 0f);
+        var rect = tree.Root.GetVisibleRect().Size;
+        panel.Position = (Vector2)settings.GetValue("panel", "position", new Vector2(rect.X * .35f, rect.Y * .14f));
+        Layout();
+        HideMetrics();
+        tree.Root.SizeChanged += Layout;
+        // The font mod updates this shared resource when its settings change.
+        void QueueFontRefresh() => Callable.From(() => {
+            if (GodotObject.IsInstanceValid(panel) && locale != null) RefreshFont();
+        }).CallDeferred();
+        sharedBodyFont.Changed += QueueFontRefresh;
+        layer.TreeExiting += () => {
+            if (GodotObject.IsInstanceValid(sharedBodyFont)) sharedBodyFont.Changed -= QueueFontRefresh;
+        };
+        layer.Visible = false;
+    }
+
+    Label AddLabel(Control parent, int size, string color)
+    {
+        // Rasterize larger glyphs for high-DPI windows, within the same logical bounds.
+        var label = new Label {
+            Scale = Vector2.One / Density, TextureFilter = CanvasItem.TextureFilterEnum.Linear,
+            AutowrapMode = TextServer.AutowrapMode.WordSmart,
+            MouseFilter = Control.MouseFilterEnum.Ignore };
+        label.AddThemeFontSizeOverride("font_size", size * Density);
+        label.AddThemeColorOverride("font_color", new Color(color));
+        parent.AddChild(label);
+        return label;
+    }
+
+    // Measure at the actual wrap width and with the current locale's glyph metrics.
+    // Size is in raster pixels; sibling positions and the panel are in logical pixels.
+    static float Place(Label label, float y, float width, float x = 0)
+    {
+        label.Position = new(x, y);
+        label.Size = new(width * Density, label.Size.Y);
+        float height = Mathf.Ceil(label.GetMinimumSize().Y / Density) + 2;
+        label.Size = new(width * Density, height * Density);
+        return y + height;
+    }
+
+    float BodyHeight(float width)
+    {
+        float bottom = Place(best, 0, width);
+        if (others.Visible) bottom = Place(others, bottom + 7, width);
+        if (metricRule.Visible) {
+            metricRule.Position = new(0,bottom+8);
+            metricRule.Size = new(width,1);
+            float top = bottom + 16;
+            if (width >= 430) {
+                float column = (width-30)/2;
+                bottom = Math.Max(mainMetrics.PlaceAt(0,top,column), workerMetrics.PlaceAt(column+30,top,column));
+            } else {
+                bottom = mainMetrics.PlaceAt(0,top,width);
+                bottom = workerMetrics.PlaceAt(0,bottom+10,width);
+            }
+        }
+        return bottom;
+    }
+
+    void Layout()
+    {
+        var viewport = tree.Root.GetVisibleRect().Size;
+        float width = Math.Clamp(preferredWidth, Math.Min(MinWidth, viewport.X), viewport.X);
+        float header = Math.Max(42, Place(context, 5, Math.Max(1, width - 78), Margin) + 4);
+        fold.Position = new(width - Margin - fold.Size.X, Edge);
+        if (speed.Visible) {
+            header = Place(pace,header,width - Margin*2,Margin) + 2;
+            speed.Position = new(Margin,header);
+            speed.Size = new(width-Margin*2,24);
+            header += 30;
+        }
+        if (cardPause.Visible)
+            header = Place(cardPause, header + 2, Math.Max(1,width - Margin*2), Margin) + 6;
+        scroll.Visible = !compact;
+        float height = header;
+        if (!compact) {
+            others.Visible = others.Text.Length != 0;
+            float textWidth = Math.Max(1, width - Margin * 2);
+            float content = BodyHeight(textWidth);
+            float desired = preferredHeight > 0 ? preferredHeight : header + content + 12;
+            height = Math.Clamp(desired, Math.Min(header + 48, viewport.Y), viewport.Y);
+            float available = Math.Max(1, height - header - 12);
+            if (content > available) {
+                float scrollbar = scroll.GetVScrollBar().GetCombinedMinimumSize().X;
+                content = BodyHeight(Math.Max(1, textWidth - scrollbar));
+            }
+            body.CustomMinimumSize = new(0, content);
+            scroll.Position = new(Margin, header);
+            scroll.Size = new(textWidth, available);
+        }
+        panel.Size = new(width, height);
+        Clamp();
+    }
+
+    Vector2I EdgeAt(Vector2 point)
+    {
+        int x = point.X <= Edge ? -1 : point.X >= panel.Size.X - Edge ? 1 : 0;
+        int y = compact ? 0 : point.Y <= Edge ? -1 : point.Y >= panel.Size.Y - Edge ? 1 : 0;
+        return new(x, y);
+    }
+
+    static Control.CursorShape Cursor(Vector2I edge) => (edge.X, edge.Y) switch {
+        (0, 0) => Control.CursorShape.Arrow,
+        (0, _) => Control.CursorShape.Vsize,
+        (_, 0) => Control.CursorShape.Hsize,
+        _ when edge.X == edge.Y => Control.CursorShape.Fdiagsize,
+        _ => Control.CursorShape.Bdiagsize
+    };
+
+    void Resize()
+    {
+        var view = tree.Root.GetVisibleRect().Size;
+        var end = startRect.End;
+        if (resizeEdge.X != 0) {
+            float limit = resizeEdge.X < 0 ? end.X : view.X - startRect.Position.X;
+            preferredWidth = Math.Clamp(startRect.Size.X + resizeEdge.X * dragDelta.X, Math.Min(MinWidth, limit), limit);
+        }
+        if (resizeEdge.Y != 0) {
+            float limit = resizeEdge.Y < 0 ? end.Y : view.Y - startRect.Position.Y;
+            preferredHeight = Math.Clamp(startRect.Size.Y + resizeEdge.Y * dragDelta.Y, Math.Min(90, limit), limit);
+        }
+        Layout();
+        panel.Position = new(resizeEdge.X < 0 ? end.X - panel.Size.X : startRect.Position.X,
+                             resizeEdge.Y < 0 ? end.Y - panel.Size.Y : startRect.Position.Y);
+        Clamp();
+    }
+
+    void HandleInput(InputEvent ev)
+    {
+        if (ev is InputEventMouseButton { ButtonIndex: MouseButton.Left } click) {
+            if (click.Pressed) {
+                resizeEdge = EdgeAt(click.Position);
+                moving = resizeEdge == Vector2I.Zero && click.Position.Y <= 42;
+                if (!moving && resizeEdge == Vector2I.Zero) return;
+                startRect = panel.GetRect();
+                dragDelta = Vector2.Zero;
+            } else {
+                if (!moving && resizeEdge == Vector2I.Zero) return;
+                moving = false;
+                resizeEdge = Vector2I.Zero;
+                settings.SetValue("panel", "position", panel.Position);
+                settings.SetValue("panel", "width", preferredWidth);
+                settings.SetValue("panel", "height", preferredHeight);
+                settings.Save(SettingsPath);
+            }
+            panel.MouseDefaultCursorShape = Cursor(EdgeAt(click.Position));
+            panel.AcceptEvent();
+        } else if (ev is InputEventMouseMotion motion) {
+            panel.MouseDefaultCursorShape = Cursor(resizeEdge == Vector2I.Zero ? EdgeAt(motion.Position) : resizeEdge);
+            if (!moving && resizeEdge == Vector2I.Zero) return;
+            dragDelta += motion.Relative;
+            if (moving) {
+                panel.Position = startRect.Position + dragDelta;
+                Clamp();
+            } else Resize();
+            panel.AcceptEvent();
+        }
+    }
+
+    void Clamp()
+    {
+        var max = (tree.Root.GetVisibleRect().Size - panel.Size).Max(Vector2.Zero);
+        panel.Position = panel.Position.Round().Clamp(Vector2.Zero, max);
+    }
+
+    void RefreshPace()
+    {
+        cardPause.Text = reviewPause == ReviewPause.Shop
+            ? Ui.T("暂停中...方便查看商店", "Paused... time to browse the shop")
+            : Ui.T("暂停中...方便选牌查看", "Paused... time to review the cards");
+        double seconds = ActionInterval / 1000d;
+        pace.Text = Ui.T($"操作速度　慢 → 快　·　间隔 {seconds:F1} 秒", $"Action speed   Slow → Fast   ·   {seconds:F1} s delay");
+    }
+    public void SetReviewPause(ReviewPause pause)
+    {
+        if (reviewPause == pause) return;
+        reviewPause = pause;
+        cardPause.Visible = pause != ReviewPause.None;
+        RefreshPace();
+        SetTransparency(transparency);
+        Layout();
+    }
+
+    public void SetFullControl(bool active)
+    {
+        speed.Visible = pace.Visible = active;
+        if (!active) { reviewPause = ReviewPause.None; cardPause.Visible = false; }
+        RefreshPace();
+        SetTransparency(transparency);
+        Layout();
+    }
+
+    public void SetTransparency(float percent)
+    {
+        float alpha = 1f - Math.Clamp(percent, 0f, 100f) / 100f;
+        transparency = percent;
+        if (speed.Visible || cardPause.Visible) alpha = Math.Max(.45f,alpha);
+        panel.Modulate = new Color(1f, 1f, 1f, alpha);
+        panel.Visible = alpha > 0;
+    }
+
+    public void Visible(bool show)
+    {
+        layer.Visible = show;
+        if (show && locale == null && LocManager.Instance is {} manager) {
+            locale = manager;
+            locale.SubscribeToLocaleChange(RefreshFont);
+            layer.TreeExiting += () => manager.UnsubscribeToLocaleChange(RefreshFont);
+            RefreshFont();
+        }
+    }
+
+    void RefreshFont()
+    {
+        RefreshPace();
+        mainMetrics.Localize();
+        workerMetrics.Localize();
+        var labels = new[]{context,best,others,pace,cardPause}.Concat(mainMetrics.Labels).Concat(workerMetrics.Labels).ToArray();
+        foreach (var control in labels.Cast<Control>().Append(fold)) {
+            control.RemoveThemeFontOverride("font");
+            control.ApplyLocaleFontSubstitution(FontType.Regular, "font");
+        }
+        fold.TooltipText = Ui.T("折叠 / 展开","Collapse / expand");
+        foreach (var label in labels) {
+            // LabelSettings controls glyph rendering. Keep the theme font visible to
+            // the font mod so its own Label.SetText spacing hook still runs.
+            var mixed = CardDigits.Mixed(label.GetThemeFont("font"));
+            label.LabelSettings = new LabelSettings { Font=mixed, FontSize=label.GetThemeFontSize("font_size"),
+                FontColor=label.GetThemeColor("font_color"), LineSpacing=label.GetThemeConstant("line_spacing") };
+        }
+        if (displayed is {} text) {
+            displayed = null;
+            Show(text.Scene, text.Primary, text.Other);
+        } else Layout();
+    }
+
+    public void Show(string scene, string primary, string other = "")
+    {
+        // Keep source strings because the font mod may insert spacing into the controls.
+        if (displayed == (scene, primary, other)) return;
+        displayed = (scene, primary, other);
+        scroll.ScrollVertical = 0;
+        context.Text = scene;
+        best.Text = primary;
+        others.Text = other;
+        Layout();
+    }
+
+    sealed class MetricGroup
+    {
+        readonly Label heading;
+        readonly (string Zh,string En) title;
+        readonly (string Zh,string En)[] names;
+        readonly (Label Key,Label Value)[] rows;
+        public IEnumerable<Label> Labels => rows.SelectMany(row=>new[]{row.Key,row.Value}).Prepend(heading);
+        public MetricGroup(AdvisorPanel owner, (string,string) title, (string,string)[] names)
+        {
+            this.title=title; this.names=names;
+            heading=owner.AddLabel(owner.body,16,"ddc999");
+            rows=names.Select(_=>{
+                var key=owner.AddLabel(owner.body,15,"aec3bd");
+                var value=owner.AddLabel(owner.body,15,"edf4ed");
+                value.HorizontalAlignment=HorizontalAlignment.Right;
+                return (key,value);
+            }).ToArray();
+        }
+        public void Localize() {
+            heading.Text=Ui.T(title.Zh,title.En);
+            for(int i=0;i<rows.Length;i++) rows[i].Key.Text=Ui.T(names[i].Zh,names[i].En);
+        }
+        public void SetValues(string[] values) {
+            heading.Visible=true;
+            for(int i=0;i<rows.Length;i++) {
+                rows[i].Value.Text=values[i];
+                rows[i].Key.Visible=rows[i].Value.Visible=values[i].Length>0;
+            }
+        }
+        public float PlaceAt(float x,float y,float width) {
+            y=Place(heading,y,width,x)+4;
+            float keyWidth=width*.54f;
+            foreach(var row in rows.Where(r=>r.Key.Visible)) {
+                y=Math.Max(Place(row.Key,y,keyWidth,x), Place(row.Value,y,width-keyWidth-4,x+keyWidth+4));
+            }
+            return y;
+        }
+    }
+    public void SetMetrics(string[] main,string[] worker)
+    {
+        metricRule.Visible=true;
+        mainMetrics.SetValues(main);
+        workerMetrics.SetValues(worker);
+        Layout();
+    }
+    public void HideMetrics()
+    {
+        metricRule.Visible=false;
+        foreach(var label in mainMetrics.Labels.Concat(workerMetrics.Labels)) label.Visible=false;
+
+        Layout();
+    }
+}

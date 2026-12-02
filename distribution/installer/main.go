@@ -1,0 +1,523 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"strconv"
+	"strings"
+)
+
+const advisor = "AlphaDefectAdvisor"
+const base = "BaseLib"
+const workshop = "https://steamcommunity.com/sharedfiles/filedetails/?id=3737335127"
+
+type manifest struct{ ID, Version string }
+type files map[string]string
+type bundle struct {
+	Version, BaseVersion, Platform string
+	Files                          map[string]files
+}
+
+var join = filepath.Join
+var scanner = bufio.NewScanner(os.Stdin)
+
+func ask(prompt string) string {
+	fmt.Print(prompt)
+	if !scanner.Scan() {
+		return ""
+	}
+	return strings.TrimSpace(scanner.Text())
+}
+func regular(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular()
+}
+func readJSON(path string, out any) error {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(bytes.TrimPrefix(b, []byte{0xef, 0xbb, 0xbf}), out)
+}
+func distinct(paths []string) []string {
+	seen := map[string]bool{}
+	var result []string
+	for _, p := range paths {
+		if p == "" || !filepath.IsAbs(p) {
+			continue
+		}
+		p = filepath.Clean(p)
+		key := p
+		if runtime.GOOS == "windows" {
+			key = strings.ToLower(p)
+		}
+		if !seen[key] {
+			seen[key] = true
+			result = append(result, p)
+		}
+	}
+	return result
+}
+func steamRoots() []string {
+	roots := []string{os.Getenv("SteamPath")}
+	if runtime.GOOS == "windows" {
+		// Output registry strings as UTF-8 even on non-English Windows.
+		script := "[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); (Get-ItemProperty 'HKCU:\\Software\\Valve\\Steam' -ErrorAction SilentlyContinue).SteamPath; (Get-ItemProperty 'HKLM:\\SOFTWARE\\WOW6432Node\\Valve\\Steam' -ErrorAction SilentlyContinue).InstallPath"
+		out, _ := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script).Output()
+		for _, s := range strings.Split(string(out), "\n") {
+			roots = append(roots, strings.TrimSpace(s))
+		}
+		roots = append(roots, join(os.Getenv("ProgramFiles(x86)"), "Steam"), join(os.Getenv("ProgramFiles"), "Steam"))
+	} else {
+		home, _ := os.UserHomeDir()
+		roots = append(roots, join(home, "Library", "Application Support", "Steam"))
+	}
+	return distinct(roots)
+}
+
+var libraryField = regexp.MustCompile(`(?mi)^\s*"(?:path|[0-9]+)"\s+"([^"]+)"`)
+var installField = regexp.MustCompile(`(?mi)^\s*"installdir"\s+"([^"]+)"`)
+
+func libraries(roots []string) []string {
+	paths := append([]string{}, roots...)
+	for _, root := range roots {
+		data, _ := os.ReadFile(join(root, "steamapps", "libraryfolders.vdf"))
+		for _, m := range libraryField.FindAllSubmatch(data, -1) {
+			paths = append(paths, strings.ReplaceAll(string(m[1]), `\\`, `\`))
+		}
+	}
+	return distinct(paths)
+}
+func gameBin(path, platform string) string {
+	if platform == "windows" {
+		if regular(join(path, "SlayTheSpire2.exe")) {
+			return path
+		}
+	} else {
+		for _, p := range []string{join(path, "SlayTheSpire2.app", "Contents", "MacOS"), join(path, "Contents", "MacOS"), path} {
+			if filepath.Base(p) != "MacOS" || !strings.EqualFold(filepath.Base(filepath.Dir(filepath.Dir(p))), "SlayTheSpire2.app") {
+				continue
+			}
+			if regular(join(p, "SlayTheSpire2")) {
+				return p
+			}
+			if runtime.GOOS == "darwin" {
+				out, err := exec.Command("/usr/libexec/PlistBuddy", "-c", "Print :CFBundleExecutable", join(filepath.Dir(p), "Info.plist")).Output()
+				name := strings.TrimSpace(string(out))
+				if err == nil && name != "" && filepath.Base(name) == name && regular(join(p, name)) {
+					return p
+				}
+			}
+		}
+	}
+	return ""
+}
+func games(libs []string, platform string) []string {
+	var result []string
+	for _, lib := range libs {
+		apps := join(lib, "steamapps")
+		acf, _ := os.ReadFile(join(apps, "appmanifest_2868840.acf"))
+		name := "Slay the Spire 2"
+		if match := installField.FindSubmatch(acf); match != nil && filepath.IsLocal(string(match[1])) {
+			name = string(match[1])
+		}
+		result = append(result, gameBin(join(apps, "common", name), platform))
+	}
+	return distinct(result)
+}
+func selectGame(libs []string) (string, error) {
+	found := games(libs, runtime.GOOS)
+	if len(found) == 1 {
+		return found[0], nil
+	}
+	if len(found) > 1 {
+		for i, p := range found {
+			fmt.Printf("%d. %s\n", i+1, p)
+		}
+		n, _ := strconv.Atoi(ask("选择游戏编号，回车取消："))
+		if n > 0 && n <= len(found) {
+			return found[n-1], nil
+		}
+		return "", errors.New("已取消选择")
+	}
+	p := strings.Trim(ask("自动检测未找到游戏。请粘贴 Steam「浏览本地文件」打开的目录，回车退出："), "\"")
+	if filepath.IsAbs(p) {
+		if bin := gameBin(filepath.Clean(p), runtime.GOOS); bin != "" {
+			return bin, nil
+		}
+	}
+	return "", errors.New("未选中有效的游戏目录")
+}
+
+func readManifest(dir, id string) manifest {
+	var m manifest
+	if readJSON(join(dir, id+".json"), &m) != nil || m.ID != id {
+		return manifest{}
+	}
+	return m
+}
+func versionOK(version, min string) bool {
+	parse := func(s string) ([3]int, bool) {
+		var n [3]int
+		parts := strings.Split(strings.TrimPrefix(s, "v"), ".")
+		if len(parts) != 3 {
+			return n, false
+		}
+		for i, p := range parts {
+			v, err := strconv.Atoi(p)
+			if err != nil || v < 0 {
+				return n, false
+			}
+			n[i] = v
+		}
+		return n, true
+	}
+	a, ok := parse(version)
+	b, valid := parse(min)
+	if !ok || !valid {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return a[i] > b[i]
+		}
+	}
+	return true
+}
+
+type dependency struct {
+	path, version string
+	usable        bool
+}
+
+func findBase(mods string, libs []string, min string) ([]dependency, error) {
+	roots := []string{mods}
+	for _, p := range libs {
+		roots = append(roots, join(p, "steamapps", "workshop", "content", "2868840", "3737335127"))
+	}
+	var list []dependency
+	for _, root := range distinct(roots) {
+		if _, err := os.Stat(root); os.IsNotExist(err) {
+			continue
+		}
+		err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if !strings.EqualFold(d.Name(), "BaseLib.json") {
+				return nil
+			}
+			p := filepath.Dir(path)
+			m := readManifest(p, base)
+			helper := "BaseLibCompatibilityHelper"
+			good := versionOK(m.Version, min) && regular(join(p, "BaseLib.dll")) && regular(join(p, "BaseLib.pck"))
+			var spec struct{ Dependencies []manifest }
+			if err := readJSON(path, &spec); err != nil {
+				good = false
+			}
+			for _, dep := range spec.Dependencies {
+				if dep.ID == helper {
+					good = good && readManifest(p, helper).ID == helper && regular(join(p, helper+".dll"))
+				}
+			}
+			list = append(list, dependency{p, m.Version, good})
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	return list, nil
+}
+
+// Keep user-added files when replacing a known mod. Work outside mods so the
+// game's recursive manifest discovery never sees an old or half-copied mod.
+func copyFile(src, dst string) (string, error) {
+	in, err := os.Open(src)
+	if err != nil {
+		return "", err
+	}
+	defer in.Close()
+	if err = os.MkdirAll(filepath.Dir(dst), 0755); err != nil {
+		return "", err
+	}
+	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
+	if err != nil {
+		return "", err
+	}
+	hash := sha256.New()
+	_, err = io.Copy(io.MultiWriter(out, hash), in)
+	closeErr := out.Close()
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%x", hash.Sum(nil)), closeErr
+}
+
+var retiredWeights = map[string][]string{
+	"models/fool_ema_v24181.pt":          {"6ea4fdc5fbb49cb61558f45269a3b2194b54b9dce5969662bc64745a0e99241d", "03ee53364388993203b6ce6764ef957df804a2b53820cd6a8098aee0cad66234"},
+	"models/ironclad_ema_v24782.pt":      {"78ba58312335b1a49823fdaf6aa263ee46f9dae46b5d4753bc609eb671588f20", "435f2049da297e10aa156f6021079559e24c5ed9c48aae754a448c4fa1f8452f"},
+	"models/necrobinder_raw_v25875.pt":   {"587be7c75b4b19ecc2c8694894e12dc122d5db0da0a0738f94a07749a9d8d674", "af1e07aa05dfff0ec296b444094948b514de64f82f356aaa3d7a8daa1cebaebc"},
+	"models/regent_student_e8.pt":        {"744256ed7049691f0e25c61d58f892d244cecc92ad34ec864c81dd21776c478d", "95af3683613cc7c1d151ab5a91e635f578e33d52a43ad66bd2b81e5636b0b408"},
+	"models/silent_ema_v26428.pt":        {"800b8cc293d834661c890deb72fc7940ed85766e767e58a84cdd5495b6d85d82", "8b0eb274723ee932b02c12f6a71021021bf2108b3eb6af1c7e3f534cb64916f2"},
+	"models/student_e_v165018.pt":        {"f51545673c578e0d2970a3cf1fd5cb47fd894bc4bbbdcfe962c2b472828ac44e", "6a6a6681629b3f1195630d7da069f465927c63e4abac4fe35bca75350e7b5479"},
+	"spirenet/models/defect-19m-ema.pt":  {"8397ef85d7c9ef1bd469f3c98471b67d5dea43c7afbc408943d4ae5d13dad277"},
+	"spirenet/models/fool-19m-ema.pt":    {"98fb3339937a53371a374d9a961b4dd58ec5e1c15e518d38d9bb44929d4bcfe7"},
+	"spirenet/models/ironclad-4m-ema.pt": {"843acad778268cac5f5c5afe5c0c412d9ae7fd4c30ac6397b58d4082a114fc17"},
+	"spirenet/models/silent-19m-ema.pt":  {"caba22ade6d20ec966436d5492ed3d6ebca47a9d70695536f3084df2e0bb5159"},
+}
+
+func updateMod(bin, resources, id string, owned files, install bool) error {
+	if len(owned) == 0 {
+		return errors.New("文件清单为空，请重新解压安装包")
+	}
+	mods := join(bin, "mods")
+	if err := os.MkdirAll(mods, 0755); err != nil {
+		return err
+	}
+	actual, err := filepath.EvalSymlinks(mods)
+	if err != nil {
+		return err
+	}
+	mods, err = filepath.Abs(actual)
+	if err != nil {
+		return err
+	}
+	dst := join(mods, id)
+	info, err := os.Lstat(dst)
+	exists := err == nil
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	if exists && !info.IsDir() {
+		return fmt.Errorf("目标目录不是可识别的 %s 安装，请检查 %s", id, dst)
+	}
+	recognized := exists && readManifest(dst, id).ID == id
+	if !recognized && !install {
+		fmt.Println("此位置未安装本模组。")
+		return nil
+	}
+	temp, err := os.MkdirTemp(filepath.Dir(mods), ".advisor-install-")
+	if err != nil {
+		return err
+	}
+	keepBackup := false
+	defer func() {
+		if !keepBackup {
+			_ = os.RemoveAll(temp)
+		}
+	}()
+	stage := join(temp, "new")
+	if err = os.Mkdir(stage, 0755); err != nil {
+		return err
+	}
+	if exists {
+		err = filepath.WalkDir(dst, func(path string, d fs.DirEntry, e error) error {
+			if e != nil {
+				return e
+			}
+			if path == dst {
+				return nil
+			}
+			rel, e := filepath.Rel(dst, path)
+			if e != nil {
+				return e
+			}
+			if d.Type()&os.ModeSymlink != 0 {
+				return fmt.Errorf("目录中含有链接，请先移出：%s", path)
+			}
+			if d.IsDir() {
+				return nil
+			}
+			if _, ok := owned[filepath.ToSlash(rel)]; ok {
+				if !recognized {
+					return fmt.Errorf("目标文件已存在但模组清单无法识别：%s", path)
+				}
+				return nil
+			}
+			if !d.Type().IsRegular() {
+				return fmt.Errorf("无法迁移特殊文件：%s", path)
+			}
+			if recognized && id == advisor {
+				if hashes := retiredWeights[filepath.ToSlash(rel)]; len(hashes) > 0 {
+					file, err := os.Open(path)
+					if err != nil {
+						return err
+					}
+					digest := sha256.New()
+					_, err = io.Copy(digest, file)
+					file.Close()
+					if err != nil {
+						return err
+					}
+					for _, hash := range hashes {
+						if fmt.Sprintf("%x", digest.Sum(nil)) == hash {
+							return nil
+						}
+					}
+				}
+			}
+
+			_, e = copyFile(path, join(stage, rel))
+			return e
+		})
+		if err != nil {
+			return err
+		}
+	}
+	if install {
+		for rel, want := range owned {
+			local, e := filepath.Localize(rel)
+			if e != nil || !filepath.IsLocal(local) {
+				return errors.New("安装包文件路径无效")
+			}
+			have, e := copyFile(join(resources, id, local), join(stage, local))
+			if e != nil {
+				return e
+			}
+			if have != want {
+				return fmt.Errorf("文件校验失败，请重新解压：%s", rel)
+			}
+		}
+	}
+	entries, err := os.ReadDir(stage)
+	if err != nil {
+		return err
+	}
+	backup := join(temp, "old")
+	if exists {
+		if err = os.Rename(dst, backup); err != nil {
+			return fmt.Errorf("无法替换目录，请退出游戏后重试：%w", err)
+		}
+	}
+	if len(entries) > 0 {
+		if err = os.Rename(stage, dst); err != nil {
+			if exists {
+				if restore := os.Rename(backup, dst); restore != nil {
+					keepBackup = true
+					return fmt.Errorf("恢复失败，原文件保存在 %s：%w", backup, restore)
+				}
+			}
+			return err
+		}
+	}
+	return nil
+}
+func run() error {
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	resources := filepath.Dir(exe)
+	if runtime.GOOS == "windows" {
+		resources = join(resources, "安装资源")
+	}
+	var b bundle
+	if readJSON(join(resources, "清单.json"), &b) != nil {
+		return errors.New("找不到安装清单，请先完整解压安装包")
+	}
+	if b.Platform != runtime.GOOS {
+		return errors.New("安装包与操作系统不匹配")
+	}
+	fmt.Printf("AI 决策学习 %s\n\n", b.Version)
+	libs := libraries(steamRoots())
+	bin, err := selectGame(libs)
+	if err != nil {
+		return err
+	}
+	for p := bin; filepath.Dir(p) != p; p = filepath.Dir(p) {
+		if strings.EqualFold(filepath.Base(p), "steamapps") {
+			libs = distinct(append(libs, filepath.Dir(p)))
+			break
+		}
+	}
+	fmt.Println("游戏位置：", bin)
+	fmt.Println("1. 安装或更新\n2. 卸载 AI 决策学习\n0. 退出")
+	choice := ask("请选择：")
+	if choice == "0" || choice == "" {
+		return nil
+	}
+	if choice != "1" && choice != "2" {
+		return errors.New("选项无效")
+	}
+	lock := join(bin, ".ai-advisor-install-lock")
+	if err = os.Mkdir(lock, 0700); err != nil {
+		return fmt.Errorf("无法开始操作。请检查目录权限或其他安装器；若上次异常退出，可在关闭安装器后移除 %s：%w", lock, err)
+	}
+	defer os.Remove(lock)
+	if choice == "2" {
+		if ask("确认卸载？共享 BaseLib 和游戏存档会保留。输入 1 确认：") != "1" {
+			return nil
+		}
+		if err = updateMod(bin, resources, advisor, b.Files[advisor], false); err != nil {
+			return err
+		}
+		fmt.Println("卸载完成。")
+		return nil
+	}
+	found, err := findBase(join(bin, "mods"), libs, b.BaseVersion)
+	if err != nil {
+		return err
+	}
+	for _, dep := range found {
+		fmt.Printf("检测到 BaseLib %s：%s\n", dep.version, dep.path)
+	}
+	if len(found) > 1 {
+		return errors.New("检测到多份 BaseLib，请只保留一份后再安装")
+	}
+	if len(found) == 0 || !found[0].usable {
+		fmt.Printf("需要完整的 BaseLib %s 或更高版本。\n1. 打开 Steam 创意工坊订阅或更新\n2. 使用随包 BaseLib %s\n0. 取消\n", b.BaseVersion, b.BaseVersion)
+		switch ask("请选择：") {
+		case "1":
+			fmt.Println(workshop)
+			var cmd *exec.Cmd
+			if runtime.GOOS == "windows" {
+				cmd = exec.Command("rundll32.exe", "url.dll,FileProtocolHandler", workshop)
+			} else {
+				cmd = exec.Command("open", workshop)
+			}
+			if err = cmd.Start(); err != nil {
+				return err
+			}
+			fmt.Println("请等待 Steam 完成下载，再次运行安装器。")
+			return nil
+		case "2":
+			if len(found) > 0 && !strings.EqualFold(found[0].path, join(bin, "mods", base)) {
+				return errors.New("已有其他位置的 BaseLib，请先更新或移除该副本，再安装随包版本")
+			}
+			if err = updateMod(bin, resources, base, b.Files[base], true); err != nil {
+				return err
+			}
+			fmt.Printf("已安装 BaseLib %s。\n", b.BaseVersion)
+		default:
+			return nil
+		}
+	}
+	fmt.Println("正在复制并校验模组、模型和运行环境……")
+	if err = updateMod(bin, resources, advisor, b.Files[advisor], true); err != nil {
+		return err
+	}
+	fmt.Println("安装完成。请启动游戏，在模组列表中确认启用。")
+	return nil
+}
+func main() {
+	err := run()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "操作未完成：", err)
+	}
+	ask("按回车关闭。")
+	if err != nil {
+		os.Exit(1)
+	}
+}

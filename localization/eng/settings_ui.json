@@ -1,0 +1,22 @@
+{
+  "ALPHADEFECTADVISOR-COMBAT_HOTKEY.title": "AI combat control shortcut",
+  "ALPHADEFECTADVISOR-COMBAT_HOTKEY_CAPTURE.title": "Press a shortcut (Esc to cancel)",
+  "ALPHADEFECTADVISOR-COMBAT_HOTKEY_RESET.title": "Reset to F8",
+  "ALPHADEFECTADVISOR-ENABLE_ANALYSIS.title": "Enable AI analysis",
+  "ALPHADEFECTADVISOR-SHOW_PERFORMANCE.title": "Show in-game performance overhead",
+  "ALPHADEFECTADVISOR.mod_title": "AI Decision Tutor",
+  "ALPHADEFECTADVISOR-TRANSPARENCY.title": "Panel transparency",
+  "ALPHADEFECTADVISOR-THREADS.title": "CPU compute threads",
+  "ALPHADEFECTADVISOR-CHARACTER_MODELS.title": "Character models",
+  "ALPHADEFECTADVISOR-BENCHMARKS.title": "Performance",
+  "ALPHADEFECTADVISOR-TEST_POSITIONS.title": "Four fixed positions",
+  "ALPHADEFECTADVISOR-RUN_TEST.title": "Benchmark this PC",
+  "ALPHADEFECTADVISOR-THREADS.sliderFormat": "{0:0;-0;'Auto'}",
+  "ALPHADEFECTADVISOR-MODEL_AUTHOR": "Author releases",
+  "ALPHADEFECTADVISOR-MODEL_UNSUPPORTED": " (not yet released)",
+  "ALPHADEFECTADVISOR-MODEL_INSTALL": " (download now)",
+  "ALPHADEFECTADVISOR-MODEL_PENDING": "Download required",
+  "ALPHADEFECTADVISOR-MODEL_DOWNLOADING": "Downloading",
+  "ALPHADEFECTADVISOR-MODEL_FAILED": "Download failed",
+  "ALPHADEFECTADVISOR-MODEL_RETRY": "Retry"
+}

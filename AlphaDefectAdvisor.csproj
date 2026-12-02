@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net9.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <GameDir Condition="'$(GameDir)' == ''">D:/steam/steamapps/common/Slay the Spire 2/data_sts2_windows_x86_64</GameDir>
+    <BaseLibPath Condition="'$(BaseLibPath)' == ''">$(GameDir)/../../../workshop/content/2868840/3737335127/BaseLib/BaseLib.dll</BaseLibPath>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Remove="distribution/workshop/**/*.cs" />
+    <Reference Include="sts2;GodotSharp;0Harmony"><HintPath>$(GameDir)/%(Identity).dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="BaseLib"><HintPath>$(BaseLibPath)</HintPath><Private>false</Private></Reference>
+  </ItemGroup>
+  <Import Project="SpireNetEncoding/Encoder.targets" />
+</Project>
+

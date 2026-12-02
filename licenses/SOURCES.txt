@@ -1,0 +1,17 @@
+SpireNet v2.1 by YuuLuo
+https://github.com/YuuLuo/spirenet/releases/tag/v2.1
+The encoder and policy use the MIT-licensed release. The release fingerprints
+for the six checkpoints are in spirenet/models/SHA256SUMS.
+
+AlphaDefect by Qiyue Chen and the AlphaDefect authors
+https://github.com/hmty-CHEN/AlphaDefect-Public/releases
+AlphaDefect checkpoints are downloaded per character when selected in mod settings. MODEL-SHA256SUMS.txt lists the
+upstream hashes. The download service also recognizes the compressed 2.1.1 files.
+
+Spire Coach Digits uses the digits from Microsoft Cascadia Mono Regular v2407.24.
+The SIL Open Font License accompanies the subset.
+https://github.com/microsoft/cascadia-code/releases/tag/v2407.24
+
+The platform runtime contains CPython, PyTorch CPU and NumPy. Their notices
+are inside the corresponding runtime pack. CPython notices for Apple silicon
+are also in licenses/CPython-macOS/.
