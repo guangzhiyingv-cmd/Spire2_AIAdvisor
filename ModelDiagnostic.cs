@@ -1,0 +1,115 @@
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
+
+namespace AlphaDefectAdvisor;
+
+internal sealed class ModelFailure(string stage, Exception source, string detail)
+    : Exception(source.Message, source)
+{
+    internal string Stage => stage;
+    internal string Detail => detail;
+}
+
+internal sealed record ModelDiagnostic(string Stage, string Problem, string Remedy, string Report)
+{
+    internal static ModelDiagnostic Create(Exception error, string stage, string role, string family,
+        string game, string mod, bool zh)
+    {
+        string T(string cn, string en) => zh ? cn : en;
+        var failure = error as ModelFailure;
+        var cause = error.GetBaseException();
+        stage = failure?.Stage ?? stage;
+        string step = stage switch {
+            "runtime" => T("解压运行环境", "Unpack runtime"),
+            "start" => T("启动模型进程", "Start worker"),
+            "prepare" => T("加载模型", "Load model"),
+            _ => T("计算建议", "Score actions")
+        };
+        string detail = failure?.Detail ?? "";
+        string evidence = cause.Message + "\n" + detail;
+        bool Has(params string[] hints) => hints.Any(h => evidence.Contains(h, StringComparison.OrdinalIgnoreCase));
+        int code = cause is Win32Exception win ? win.NativeErrorCode :
+            (uint)cause.HResult >> 16 == 0x8007 ? cause.HResult & 65535 : 0;
+        bool legacy = family == "alphadefect";
+        string reinstall = T("退出游戏，用对应游戏版本的完整安装包重装模组。工坊用户请检查下载是否完整。",
+            "Exit the game and reinstall the complete package for your game version, or verify the Workshop download.");
+        string weights = legacy
+            ? T("在角色设置里切回 SpireNet，或重新下载该角色的 AlphaDefect 权重。",
+                "Switch to SpireNet or download this character's AlphaDefect weights again.")
+            : reinstall;
+        string fallback = T("在模组设置中运行「性能测试」。若仍失败，请复制报错发给作者。",
+            "Run the benchmark in mod settings. If it fails, copy the report for the author.");
+
+        (string, string) Diagnose()
+        {
+            if (cause is PlatformNotSupportedException)
+                return (T("当前系统或处理器不受支持", "Unsupported system or CPU"),
+                    T("请使用 Windows x64 或 macOS 12 及以上的 Apple 芯片原生版。",
+                        "Use Windows x64 or native Apple silicon on macOS 12 or newer."));
+            if (code is 39 or 112 || Has("insufficient free space", "no space left", "disk full", "空间不足"))
+                return (T("磁盘空间不足", "Not enough disk space"),
+                    T("在用户数据所在磁盘腾出空间，再重启游戏以重新解压。", "Free space on the user data drive and restart the game."));
+            if (cause is UnauthorizedAccessException || code == 5 || Has("PermissionError", "permission denied", "access is denied", "拒绝访问"))
+                return (T("系统拒绝了文件访问或进程启动", "Access denied"),
+                    T("检查当前账户能否读取模组、读写 SpireCoach 缓存并运行其中的 Python。查看系统安全软件的拦截记录后重启游戏。",
+                        "Check mod read access, SpireCoach cache write and Python execute permissions, and security software history. Restart the game."));
+            if (Has("msvcp140", "vcruntime140", "Visual C++ Redistributable is not installed"))
+                return (T("Visual C++ 运行库可能缺失或损坏", "Visual C++ runtime may be missing or damaged"),
+                    T("从微软官网下载或修复 Visual C++ x64 运行库，然后重启游戏。",
+                        "Install or repair Microsoft's Visual C++ x64 Redistributable and restart."));
+            if (Has("DLL load failed", "WinError 126", "WinError 1114", "0xC0000135", "Library not loaded"))
+                return (T("模型依赖的动态库未能加载", "A model library failed to load"),
+                    T("检查安全软件是否隔离了文件。Windows 可尝试修复微软 Visual C++ x64 运行库。仍失败请复制报错。",
+                        "Check for quarantined files. On Windows try repairing Microsoft's Visual C++ x64 runtime. Copy the report if unresolved."));
+            if (cause is OutOfMemoryException || Has("MemoryError", "out of memory", "can't allocate memory", "WinError 1455"))
+                return (T("可用内存不足", "Not enough memory"),
+                    T("关闭占用内存较多的程序后重启游戏。", "Close memory-intensive apps and restart the game."));
+            if (cause is TimeoutException)
+                return (T("模型超过 90 秒未响应", "No model response within 90 seconds"),
+                    T("关闭高负载程序后重试。若反复超时，请复制报错。", "Close busy apps and retry. Copy the report if timeouts continue."));
+            if (Has("checkpoint checksum", "checkpoint format", "checkpoint character", "catalog/checkpoint") ||
+                (Has(".pt", "SHA256SUMS") && Has("FileNotFound", "no such file", "cannot find")))
+                return (T("角色权重缺失、损坏或版本不匹配", "Missing, damaged or incompatible weights"), weights);
+            if (stage == "runtime" && (cause is InvalidDataException || Has("integrity check", "invalid runtime digest")))
+                return (T("运行环境压缩包校验或解压失败", "Runtime archive failed verification or extraction"), reinstall);
+            if (stage == "runtime" && (cause is FileNotFoundException or DirectoryNotFoundException))
+                return (T("缺少运行环境文件", "Runtime package files missing"), reinstall);
+            if (cause is FileNotFoundException or DirectoryNotFoundException || code is 2 or 3 ||
+                Has("ModuleNotFoundError", "FileNotFoundError", "can't open file"))
+                return (T("找不到模型所需的文件", "Required model files missing"),
+                    T("检查安全软件的隔离记录。缓存缺失时，退出游戏，将 SpireCoach 中名称为 64 个字符的运行环境文件夹改名备份，再启动。模组文件缺失时，请重装对应版本。",
+                        "Check quarantine history. For missing cache files, exit and rename the 64-character hash folder inside SpireCoach to rebuild it. For missing mod files, reinstall."));
+            if (Has("SchemaError", "invalid observation", "catalog vocabulary"))
+                return (T("模型无法读取当前局面或卡牌数据", "Incompatible game or card data"),
+                    T("核对游戏与模组版本。暂时停用新增角色或卡牌的模组后重试。", "Check game and mod versions. Retry without extra character or card mods."));
+            if (Has("0xC000001D"))
+                return (T("处理器可能不支持模型所用的指令", "Possible unsupported CPU instruction"),
+                    T("请复制报错并附上 CPU 型号发给作者。", "Send the report and CPU model to the author."));
+            if (cause is EndOfStreamException || Has("Exit code", "Worker exited", "broken pipe"))
+                return (T("模型进程退出，原因尚未确定", "Worker exited, cause unknown"), fallback);
+            return (T("此步骤失败，原因尚未确定", "This step failed, cause unknown"), fallback);
+        }
+
+        var (problem, remedy) = Diagnose();
+        string report = $"AlphaDefectAdvisor {mod} · STS2 {game}\n{RuntimeInformation.OSDescription} · {RuntimeInformation.ProcessArchitecture}\n" +
+            $"{role} · {family} · {step}\n{problem}\n{remedy}\n{error}\n{detail}";
+        return new(step, problem, remedy, Redact(report.TrimEnd()));
+    }
+
+    internal static string Redact(string text)
+    {
+        string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        if (home.Length > 3) {
+            foreach (var path in new[] { home, home.Replace("\\", "\\\\"), home.Replace('\\', '/') })
+                text = text.Replace(path, "/USER", StringComparison.OrdinalIgnoreCase);
+        }
+        // Preserve traceback line numbers and library names, but strip absolute directories,
+        // including backslash-escaped Python paths and paths containing spaces.
+        return Regex.Replace(text, @"(?i)(?:[a-z]:[\\/]|\\\\|(?<![\w:/])/)[^""'\r\n<>|]*", match => {
+            string value = match.Value;
+            var file = Regex.Match(value, @"(?i)[^\\/\s:""']+\.(?:py|cs|dll|exe|pt|pack|sha256|json|pyd|so|dylib)\b(?=[^\\/]*$)");
+            return file.Success ? "[…]/" + value[file.Index..] : "[…]";
+        });
+    }
+}

@@ -30,11 +30,26 @@ internal sealed class AdvisorPanel
     readonly Control body = new() { MouseFilter = Control.MouseFilterEnum.Ignore };
     readonly Panel panel = new() { MouseFilter = Control.MouseFilterEnum.Stop };
     readonly Label context;
+    readonly Label saveWarning;
     readonly Label best;
     readonly Label others;
     readonly ColorRect metricRule = new() { Color=new Color("739d8970"), MouseFilter=Control.MouseFilterEnum.Ignore };
     readonly MetricGroup mainMetrics, workerMetrics;
     readonly Button fold;
+    readonly Button copyError = new() { Name = "CopyModelError", Visible = false,
+        FocusMode = Control.FocusModeEnum.None, MouseFilter = Control.MouseFilterEnum.Stop };
+    WorkerModel? errorModel;
+    Exception? errorSource;
+    ModelDiagnostic? diagnostic;
+    bool diagnosticChinese;
+    int copySequence;
+    static readonly Lazy<string> ModVersion = new(() => {
+        try {
+            using var json = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllText(
+                System.IO.Path.Combine(RuntimeFiles.Mod, "AlphaDefectAdvisor.json")));
+            return json.RootElement.GetProperty("version").GetString() ?? "?";
+        } catch { return "?"; }
+    });
     readonly HSlider speed = new() { Name = "RunPilotSpeed", MinValue = 0, MaxValue = 29, Step = 1,
         FocusMode = Control.FocusModeEnum.None, MouseFilter = Control.MouseFilterEnum.Stop, Visible = false };
     readonly Label pace, cardPause;
@@ -66,6 +81,8 @@ internal sealed class AdvisorPanel
         panel.AddChild(scroll);
         scroll.AddChild(body);
         context = AddLabel(panel, 17, "e0f2e7");
+        saveWarning = AddLabel(panel, 19, "ff997d");
+        saveWarning.Visible = false;
         pace = AddLabel(panel,16,"e0f2e7");
         pace.Visible = false;
         cardPause = AddLabel(panel,20,"ffe7aa");
@@ -85,6 +102,9 @@ internal sealed class AdvisorPanel
         fold = new Button { Text = "−", Flat = true, Size = new(36, 30),
             FocusMode = Control.FocusModeEnum.None, TooltipText = "折叠 / 展开" };
         panel.AddChild(fold);
+        panel.AddChild(copyError);
+        copyError.AddThemeFontSizeOverride("font_size", 17);
+        copyError.Pressed += CopyReport;
         fold.Pressed += () => {
             compact = !compact;
             fold.Text = compact ? "+" : "−";
@@ -165,6 +185,8 @@ internal sealed class AdvisorPanel
         float width = Math.Clamp(preferredWidth, Math.Min(MinWidth, viewport.X), viewport.X);
         float header = Math.Max(42, Place(context, 5, Math.Max(1, width - 78), Margin) + 4);
         fold.Position = new(width - Margin - fold.Size.X, Edge);
+        if (saveWarning.Visible)
+            header = Place(saveWarning, header, Math.Max(1, width - Margin*2), Margin) + 8;
         if (speed.Visible) {
             header = Place(pace,header,width - Margin*2,Margin) + 2;
             speed.Position = new(Margin,header);
@@ -174,6 +196,12 @@ internal sealed class AdvisorPanel
         if (cardPause.Visible)
             header = Place(cardPause, header + 2, Math.Max(1,width - Margin*2), Margin) + 6;
         scroll.Visible = !compact;
+        copyError.Visible = !compact && diagnostic != null;
+        if (copyError.Visible) {
+            copyError.Position = new(Margin, header);
+            copyError.Size = new(Math.Min(196, width - 2 * Margin), 36);
+            header += copyError.Size.Y + 8;
+        }
         float height = header;
         if (!compact) {
             others.Visible = others.Text.Length != 0;
@@ -292,11 +320,25 @@ internal sealed class AdvisorPanel
         Layout();
     }
 
+    public void SetSaveWarning(bool show)
+    {
+        if (saveWarning.Visible == show) return;
+        saveWarning.Visible = show;
+        if (show) RefreshSaveWarning();
+        SetTransparency(transparency);
+        Layout();
+    }
+
+    void RefreshSaveWarning() => saveWarning.Text = Ui.T(
+        "存档异常提醒\n连续两个节点未能确认存档更新。读档可能丢失进度，请先暂停推进，暂勿 SL 或退出游戏。",
+        "Save warning\nCould not verify the last two checkpoints. Pause here and avoid reloading or quitting. You may lose progress.");
+
     public void SetTransparency(float percent)
     {
         float alpha = 1f - Math.Clamp(percent, 0f, 100f) / 100f;
         transparency = percent;
         if (speed.Visible || cardPause.Visible) alpha = Math.Max(.45f,alpha);
+        if (saveWarning.Visible) alpha = Math.Max(.9f,alpha);
         panel.Modulate = new Color(1f, 1f, 1f, alpha);
         panel.Visible = alpha > 0;
     }
@@ -304,6 +346,7 @@ internal sealed class AdvisorPanel
     public void Visible(bool show)
     {
         layer.Visible = show;
+        if (!show && diagnostic != null) Show("", "");
         if (show && locale == null && LocManager.Instance is {} manager) {
             locale = manager;
             locale.SubscribeToLocaleChange(RefreshFont);
@@ -315,10 +358,11 @@ internal sealed class AdvisorPanel
     void RefreshFont()
     {
         RefreshPace();
+        RefreshSaveWarning();
         mainMetrics.Localize();
         workerMetrics.Localize();
-        var labels = new[]{context,best,others,pace,cardPause}.Concat(mainMetrics.Labels).Concat(workerMetrics.Labels).ToArray();
-        foreach (var control in labels.Cast<Control>().Append(fold)) {
+        var labels = new[]{context,best,others,pace,cardPause,saveWarning}.Concat(mainMetrics.Labels).Concat(workerMetrics.Labels).ToArray();
+        foreach (var control in labels.Cast<Control>().Append(fold).Append(copyError)) {
             control.RemoveThemeFontOverride("font");
             control.ApplyLocaleFontSubstitution(FontType.Regular, "font");
         }
@@ -332,11 +376,66 @@ internal sealed class AdvisorPanel
         }
         if (displayed is {} text) {
             displayed = null;
-            Show(text.Scene, text.Primary, text.Other);
+            ShowText(text.Scene, text.Primary, text.Other);
         } else Layout();
     }
 
     public void Show(string scene, string primary, string other = "")
+    {
+        if (diagnostic != null) {
+            diagnostic = null;
+            errorSource = null;
+            errorModel = null;
+            displayed = null;
+            copySequence++;
+        }
+        ShowText(scene, primary, other);
+    }
+
+    internal bool Retrying(WorkerModel model) => errorModel == model;
+
+    internal string? ShowModelError(WorkerModel model, Exception ex, string stage)
+    {
+        if (errorModel == model && errorSource == ex && diagnosticChinese == Ui.Chinese) return null;
+        string game = MegaCrit.Sts2.Core.Debug.ReleaseInfoManager.Instance.ReleaseInfo?.Version ?? "?";
+        var result = ModelDiagnostic.Create(ex, stage, model.Character, model.Family, game, ModVersion.Value, Ui.Chinese);
+        if (diagnostic != result || errorModel != model) {
+            copySequence++;
+            ResetCopyButton();
+        }
+        errorModel = model;
+        errorSource = ex;
+        diagnosticChinese = Ui.Chinese;
+        diagnostic = result;
+        ShowText(result.Stage + Ui.T("失败 · 自动重试中", " failed · retrying"), result.Problem, result.Remedy);
+        return result.Report;
+    }
+
+    void ResetCopyButton()
+    {
+        copyError.Text = Ui.T("复制报错信息", "Copy error");
+        copyError.TooltipText = Ui.T("复制版本、角色和错误详情。分享前请检查个人信息。",
+            "Copy versions, character and error details. Review before sharing.");
+    }
+
+    void CopyReport()
+    {
+        if (diagnostic == null) return;
+        bool copied = false;
+        try {
+            if (DisplayServer.HasFeature(DisplayServer.Feature.Clipboard)) {
+                DisplayServer.ClipboardSet(diagnostic.Report);
+                copied = DisplayServer.ClipboardGet().ReplaceLineEndings() == diagnostic.Report.ReplaceLineEndings();
+            }
+        } catch (Exception) { /* The window system may deny clipboard access. */ }
+        copyError.Text = copied ? Ui.T("已复制", "Copied") : Ui.T("复制失败，请截图", "Failed · screenshot");
+        int sequence = ++copySequence;
+        tree.CreateTimer(2).Timeout += () => {
+            if (sequence == copySequence && GodotObject.IsInstanceValid(copyError)) ResetCopyButton();
+        };
+    }
+
+    void ShowText(string scene, string primary, string other)
     {
         // Keep source strings because the font mod may insert spacing into the controls.
         if (displayed == (scene, primary, other)) return;

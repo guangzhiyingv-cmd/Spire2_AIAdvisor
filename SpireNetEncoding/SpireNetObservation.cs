@@ -50,12 +50,12 @@ internal static class SpireNetObservation
     {
         var run = S.RunSession.State;
         var player = S.RunSession.TryAdvicePlayer(run) ?? throw new InvalidOperationException("Local player unavailable");
-        int seat = run.GetPlayerSlotIndex(player);
+        var episode = Episodes.GetValue(run, static state => new RunContext(state));
+        int seat = episode.SelectView(run.GetPlayerSlotIndex(player));
         int flags = FlagsFor(player.Character.Id.Entry);
         if (!Encoders.TryGetValue(flags, out var encoder)) Encoders[flags] = encoder = CreateEncoder(flags);
         encoder.Options.ViewMode = run.Players.Count > 1 ? 1 : 0;
         encoder.Options.ViewSeat = encoder.Options.ViewMode == 1 ? seat : -1;
-        var episode = Episodes.GetValue(run, static state => new RunContext(state));
         episode.Counters.Refresh(run);
         var screen = ActiveScreenContext.Instance.GetCurrentScreen();
         var ordinals = new Dictionary<CardModel, int>();
@@ -191,7 +191,7 @@ internal static class SpireNetObservation
         if (merge && pick.Options.Count != 0) {
             var classes = new List<CardModel>();
             var counts = new List<int>();
-            encoder.CanonicalClasses(episode, pick.Options, pile!.Value, episode.Run.GetPlayerSlotIndex(player), prefs.UnpoweredPreviews, classes, counts);
+            encoder.CanonicalClasses(episode, pick.Options, pile!.Value, Math.Max(0, encoder.Options.ViewSeat), prefs.UnpoweredPreviews, classes, counts);
             selection.Options = classes;
             selection.OptionCounts = counts;
         }

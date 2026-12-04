@@ -292,9 +292,9 @@ public sealed partial class ObsEncoder
             {
                 f |= OptionFlag.WasChosen;
             }
-            for (int s = 0; s < ec.SeatVotes.Count; s++)
+            for (int s = 0; s < _nSeats && _ctx.GameSeat(s) < ec.SeatVotes.Count; s++)
             {
-                if (ec.SeatVotes[s] == i)
+                if (ec.SeatVotes[_ctx.GameSeat(s)] == i)
                 {
                     f |= OptionFlag.VoteSeat0 << s; // erratum H5: the votes on a shared event page are public
                 }
@@ -429,7 +429,7 @@ public sealed partial class ObsEncoder
             LocText.PrintedVars(null, o.Description, _locVars);
             if (o is HealRestSiteOption)
             {
-                int healAmt = (int)HealRestSiteOption.GetHealAmount(_run.Players[seat]);
+                int healAmt = (int)HealRestSiteOption.GetHealAmount(_ctx.ModelPlayers[seat]);
                 bool replaced = false;
                 for (int k = 0; k < _locVars.Count; k++)
                 {
@@ -596,9 +596,9 @@ public sealed partial class ObsEncoder
             MapOption(RefKind.TreasureRelic, i, r);
             SetRef(r, T.Relics, AddRelicRow(relics[i], seat, ItemZone.Offer, i));
             int f = 0;
-            for (int s = 0; s < tc.SeatVotes.Count; s++)
+            for (int s = 0; s < _nSeats && _ctx.GameSeat(s) < tc.SeatVotes.Count; s++)
             {
-                if (tc.SeatVotes[s] == i)
+                if (tc.SeatVotes[_ctx.GameSeat(s)] == i)
                 {
                     f |= OptionFlag.VoteSeat0 << s; // erratum H5: the treasure votes are public (NTreasureRoomRelicCollection)
                 }

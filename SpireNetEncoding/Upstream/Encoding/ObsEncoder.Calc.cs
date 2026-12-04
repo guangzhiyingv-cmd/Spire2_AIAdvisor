@@ -882,7 +882,7 @@ public sealed partial class ObsEncoder
     {
         int[] g = _w.Global;
         int p = _w.Get(T.Seats, s, SeatC.CreatureRow);
-        Player player = _run.Players[s];
+        Player player = _ctx.ModelPlayers[s];
         PlayerCombatState? pcs = player.PlayerCombatState;
         if (pcs == null)
         {

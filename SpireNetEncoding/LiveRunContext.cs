@@ -1,5 +1,6 @@
 using MegaCrit.Sts2.Core.Combat;
 using MegaCrit.Sts2.Core.Entities.Creatures;
+using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Entities.Multiplayer;
 using MegaCrit.Sts2.Core.Nodes.Rooms;
@@ -14,6 +15,22 @@ public sealed class RunContext(RunState run)
 {
     public RunManager RunManager => MegaCrit.Sts2.Core.Runs.RunManager.Instance;
     public RunState Run { get; } = run;
+    // SpireNet has four seat rows. Keep game indices unchanged for the first
+    // three and reserve the fourth for the viewer if they sit farther down.
+    // Never reorder Run.Players or the combat creatures (including ally targets).
+    internal IReadOnlyList<Player> ModelPlayers { get; private set; } = run.Players;
+    private int fourthGameSeat = 3;
+    internal int GameSeat(int modelSeat) => modelSeat == 3 ? fourthGameSeat : modelSeat;
+
+    internal int SelectView(int localSeat)
+    {
+        var players = Run.Players;
+        if ((uint)localSeat >= (uint)players.Count) throw new InvalidOperationException("Local player unavailable");
+        fourthGameSeat = Math.Max(3, localSeat);
+        ModelPlayers = players.Count <= 4 ? players :
+            new[] { players[0], players[1], players[2], players[fourthGameSeat] };
+        return Math.Min(localSeat, 3);
+    }
     public EpisodeCounters Counters { get; } = new();
     public DrawPileKnowledge DrawKnowledge { get; } = new();
     public bool IsPotionQueued(PotionModel potion) => potion.IsQueued;
@@ -21,7 +38,7 @@ public sealed class RunContext(RunState run)
         NCombatRoom.Instance?.GetCreatureNode(creature)?.IntentContainer is { } intents &&
         (!intents.IsVisibleInTree() || intents.Modulate.A == 0);
 
-    public DecisionKind SeatScreen(int seat) => RunManager.Instance.InputSynchronizer.GetScreenType(Run.Players[seat].NetId) switch
+    public DecisionKind SeatScreen(int seat) => RunManager.Instance.InputSynchronizer.GetScreenType(ModelPlayers[seat].NetId) switch
     {
         NetScreenType.Map => DecisionKind.Map,
         NetScreenType.CardSelection => DecisionKind.CardSelect,
@@ -39,7 +56,7 @@ public sealed class RunContext(RunState run)
     public int SeatStatusBits(int seat)
     {
         var status = SeatScreen(seat) == DecisionKind.Map ? SeatStatus.Proceeded : SeatStatus.None;
-        if (RunManager.Instance.MapSelectionSynchronizer.GetVote(Run.Players[seat]).HasValue) status |= SeatStatus.VotedMap;
+        if (RunManager.Instance.MapSelectionSynchronizer.GetVote(ModelPlayers[seat]).HasValue) status |= SeatStatus.VotedMap;
         return (int)status;
     }
 }

@@ -8,9 +8,11 @@ using MegaCrit.Sts2.Core.Modding;
 using MegaCrit.Sts2.Core.Map;
 using MegaCrit.Sts2.Core.Nodes;
 using MegaCrit.Sts2.Core.Nodes.Debug;
+using MegaCrit.Sts2.Core.Nodes.Screens;
 using MegaCrit.Sts2.Core.Nodes.Screens.GameOverScreen;
 using MegaCrit.Sts2.Core.Nodes.Screens.ScreenContext;
 using MegaCrit.Sts2.Core.Entities.Players;
+using MegaCrit.Sts2.Core.Rewards;
 using MegaCrit.Sts2.Core.Rooms;
 using Sts2Headless;
 
@@ -28,7 +30,9 @@ public static class Advisor
     public static void Initialize()
     {
         RuntimeFiles.Initialize();
+#if !STS2_STABLE
         SorrowfulStrikeLocalization.Install();
+#endif
         CardPickMenu.Install();
         RewardUpgradePreview.Install();
         BaseLib.Config.ModConfigRegistry.Register("AlphaDefectAdvisor", AdvisorSettings.Open());
@@ -54,6 +58,7 @@ internal sealed class Controller
     readonly AdvisorPanel panel;
     readonly RunSession view = new();
     readonly RunPilot full = new();
+    readonly SaveMonitor saves = new();
     readonly CombatPilot pilot = new();
     readonly MapRecommendation mapRecommendation = new();
     MapPoint? lastRoute;
@@ -95,7 +100,10 @@ internal sealed class Controller
     int idleInterval = 50;
     object? previousRun;
     static readonly Dictionary<string,int> Formats = new() {
-        ["IRONCLAD"]=28, ["SILENT"]=23, ["REGENT"]=20, ["DEFECT"]=19, ["FOOL"]=27, ["NECROBINDER"]=28
+#if !STS2_STABLE
+        ["FOOL"]=27,
+#endif
+        ["IRONCLAD"]=28, ["SILENT"]=23, ["REGENT"]=20, ["DEFECT"]=19, ["NECROBINDER"]=28
     };
     public Controller(SceneTree tree, string runtime)
     {
@@ -111,7 +119,9 @@ internal sealed class Controller
         Observation.RouteSummary = true;
         var harmony = new Harmony("local.alphadefect.advisor.preview");
         harmony.CreateClassProcessor(typeof(Screens.ChooseOneSource)).Patch();
+#if !STS2_STABLE
         Observation.RawPreview.Install(harmony);
+#endif
         Observation.DrawTop.Install(harmony);
     }
 
@@ -188,12 +198,30 @@ internal sealed class Controller
         long started = measure ? Stopwatch.GetTimestamp() : 0;
         long allocated = measure ? GC.GetAllocatedBytesForCurrentThread() : 0;
         try {
+            panel.SetSaveWarning(saves.Update(state, now));
             bool controlling = full.Active || pilot.Active;
             bool canAct = controlling && full.Ready(full.Active ? panel.ActionInterval : 0);
             panel.SetReviewPause(controlling ? full.Pause : ReviewPause.None);
             string character = me.Character.Id.Entry;
-            if (!Formats.TryGetValue(character, out int fmt)) { Wait(Ui.T("此角色暂无论文权重", "No paper checkpoint for this character")); return; }
             var options = AdvisorSettings.Options(character);
+            // Free gold takes priority even while the model is unavailable. Reuse the
+            // normal reward choices so disabled and already claimed buttons stay excluded.
+            bool onRewards = ActiveScreenContext.Instance.GetCurrentScreen() is NRewardsScreen;
+            Decision? decision = null;
+            if (onRewards) {
+                decision = Screens.ReadForModel(me, view, options?.Family == "spirenet", full.Active);
+                if (decision != null && GoldIndex(decision) is int gold) {
+                    mapRecommendation.Clear();
+                    string floor = Ui.Chinese ? $"第{state.TotalFloor}层" : $"Floor {state.TotalFloor}";
+                    string label = Clean(decision.Choices[gold].Label);
+                    panel.Show(floor + " · " + Title(decision.Kind) + CombatHint(decision.Kind),
+                        Ui.T($"领取{label}", $"Claim {label}"));
+                    if (full.Active && canAct && !full.Navigate()) Apply(me, decision, gold);
+                    idleInterval = Math.Min(200, idleInterval + 25);
+                    return;
+                }
+            }
+            if (!Formats.TryGetValue(character, out int fmt)) { Wait(Ui.T("此角色暂无论文权重", "No paper checkpoint for this character")); return; }
             if (options == null) {
                 Wait(AdvisorSettings.Scanning ? Ui.T("正在检查本地权重…", "Checking local checkpoints…") :
                     Ui.T("请在模组设置中为此角色选择 AlphaDefect，下载对应权重。",
@@ -205,9 +233,12 @@ internal sealed class Controller
                 Wait(Ui.T("正在推进流程", "Advancing"));
                 return;
             }
-            var decision = Screens.ReadForModel(me, view, options.Family == "spirenet", full.Active);
+            if (!onRewards) decision = Screens.ReadForModel(me, view, options.Family == "spirenet", full.Active);
             if (decision == null) { Wait(Ui.T("等待可操作的决策界面", "Waiting for a decision")); return; }
-            string scene = (Ui.Chinese ? $"第{state.TotalFloor}层" : $"Floor {state.TotalFloor}") + " · " + Title(decision.Kind) + " · " + options.DisplayName + CombatHint(decision.Kind);
+            string hint = state.Players.Count > 4 && options.Family == "spirenet"
+                ? Ui.T(" · 联机建议（详细信息限本人和3名队友）", " · Co-op (details for you and 3 allies)")
+                : CombatHint(decision.Kind);
+            string scene = (Ui.Chinese ? $"第{state.TotalFloor}层" : $"Floor {state.TotalFloor}") + " · " + Title(decision.Kind) + " · " + options.DisplayName + hint;
             if (decision.Choices.Count == 1) {
                 mapRecommendation.Show(state, decision.Choices[0].Kind == ActionKind.MapMove ? decision.Choices[0].A as MapPoint : null);
                 // Its probability under any legal-action softmax is exactly one.
@@ -259,7 +290,7 @@ internal sealed class Controller
                 } catch (Exception ex) {
                     if (key.Matches(pendingKey, pilot.Active || full.Active)) {
                         retryAt = now + 4000;
-                        Error(Ui.T("本地模型暂时不可用", "Local model unavailable"), ex);
+                        ModelError(new(character, options.Family, options.Model), ex, "infer");
                         return;
                     }
                 }
@@ -275,7 +306,8 @@ internal sealed class Controller
             next = now + 50;
             mapRecommendation.Clear();
             if (now < retryAt && key.Matches(pendingKey, pilot.Active || full.Active)) return;
-            panel.Show(scene, Ui.T("正在计算…", "Computing…"));
+            if (!panel.Retrying(new(character, options.Family, options.Model)))
+                panel.Show(scene, Ui.T("正在计算…", "Computing…"));
             if (pending == null) {
                 pendingKey = key;
                 refreshOnResult = true;
@@ -288,6 +320,13 @@ internal sealed class Controller
             if (measure) metrics.Record(started, allocated, worker, panel);
             else metrics.Reset(panel);
         }
+    }
+
+    internal static int? GoldIndex(Decision decision)
+    {
+        if (decision.Kind != DecisionKind.Rewards) return null;
+        int index = decision.Choices.FindIndex(c => c.Kind == ActionKind.TakeReward && c.A is GoldReward);
+        return index >= 0 ? index : null;
     }
 
     void Apply(Player player, Decision decision, int index)
@@ -321,17 +360,18 @@ internal sealed class Controller
         lastKey = null;
         if (pending is { IsFaulted: true } failed && pendingKey?.Role == character &&
             pendingKey.Options.Family == options.Family && pendingKey.Options.Model == options.Model) {
-            loadError = failed.Exception!.GetBaseException();
+            loadError = failed.Exception!.InnerException!;
             failedModel = model;
             retryLoadAt = now + 4000;
             pending = null;
             pendingKey = null;
         }
         if (failedModel == model && now < retryLoadAt && loadError != null) {
-            Error(Ui.T("本地模型暂时不可用，稍后重试", "Local model unavailable. Retrying shortly."), loadError);
+            ModelError(model, loadError, "prepare");
             return false;
         }
-        panel.Show(options.DisplayName, Ui.T("模型加载中", "Loading model…"));
+        if (!panel.Retrying(model))
+            panel.Show(options.DisplayName, Ui.T("模型加载中", "Loading model…"));
         idleInterval = 50;
         next = now + 50;
         if (preparing == null && pending is not { IsCompleted: false }) {
@@ -370,6 +410,15 @@ internal sealed class Controller
             Ui.T($" · {key} 战斗 / {runKey} 全程", $" · {key} combat / {runKey} autopilot");
     }
     void Wait(string text) { mapRecommendation.Clear(); panel.Show(Ui.T("观察中", "Observing") + CombatHint(DecisionKind.Stuck),text); lastKey = null; }
+    void ModelError(WorkerModel model, Exception ex, string stage)
+    {
+        mapRecommendation.Clear();
+        lastKey = null;
+        if (panel.ShowModelError(model, ex, stage) is { } report && report != lastError) {
+            GD.PushWarning("[AlphaDefectAdvisor] " + report);
+            lastError = report;
+        }
+    }
     void Error(string title, Exception ex)
     {
         mapRecommendation.Clear();
@@ -381,6 +430,8 @@ internal sealed class Controller
     }
     void EndAnalysis()
     {
+        saves.Reset();
+        panel.SetSaveWarning(false);
         mapRecommendation.Clear();
         lastRoute = null;
         panel.Visible(false);
@@ -419,6 +470,8 @@ internal sealed record WorkerModel(string Character, string Family, string Path)
 internal sealed class ClockedWorker(string root)
 {
     Process? process;
+    readonly StringBuilder stderr = new();
+    TaskCompletionSource? stderrEnded;
     readonly object gate = new();
     readonly SemaphoreSlim commands = new(1);
     volatile WorkerModel? loaded;
@@ -445,7 +498,9 @@ internal sealed class ClockedWorker(string root)
     public Process Start()
     {
         if (closed) throw new OperationCanceledException();
-        var runtime = RuntimeFiles.Ready.GetAwaiter().GetResult();
+        string runtime;
+        try { runtime = RuntimeFiles.Ready.GetAwaiter().GetResult(); }
+        catch (Exception ex) { throw new ModelFailure("runtime", ex, ""); }
         lock (gate) {
             if (closed) throw new OperationCanceledException();
             if (process == null || process.HasExited) {
@@ -463,11 +518,23 @@ internal sealed class ClockedWorker(string root)
                 start.ArgumentList.Add(Path.Combine(root,"worker.py"));
                 process = Process.Start(start) ?? throw new IOException("Could not start Python");
                 var child = process;
-                child.Exited += (_,_) => {
+                // Process raises Exited under its own lock. Never acquire gate there:
+                // the failure path holds gate while disposing that same process.
+                child.Exited += (_,_) => ThreadPool.QueueUserWorkItem(_ => {
                     lock (gate) if (ReferenceEquals(process, child)) loaded = null;
-                };
+                });
                 child.EnableRaisingEvents = true;
-                process.ErrorDataReceived += (_,e) => { if (!string.IsNullOrWhiteSpace(e.Data)) GD.Print("[AlphaDefect policy] " + e.Data); };
+                var ended = stderrEnded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                process.ErrorDataReceived += (_,e) => {
+                    if (e.Data == null) { ended.TrySetResult(); return; }
+                    if (string.IsNullOrWhiteSpace(e.Data)) return;
+                    lock (stderr) {
+                        if (!ReferenceEquals(stderrEnded, ended)) return;
+                        stderr.AppendLine(e.Data);
+                        if (stderr.Length > 8192) stderr.Remove(0, stderr.Length - 8192);
+                    }
+                    GD.Print("[AlphaDefect policy] " + e.Data);
+                };
                 process.BeginErrorReadLine();
             }
             return process;
@@ -507,19 +574,34 @@ internal sealed class ClockedWorker(string root)
     {
         await commands.WaitAsync();
         Process? child = null;
+        string stage = "start";
+        lock (stderr) stderr.Clear();
         try {
             child = Start();
+            stage = "prepare";
             await EnsureLoaded(child, key, threads);
             if (bytes == null) return [];
+            stage = "infer";
             using var doc = await Exchange(child, new { op="infer", character=key.Character, frame=bytes, family=key.Family, model=key.Path, threads, measure });
             if (doc.RootElement.TryGetProperty("error",out var err)) throw new InvalidDataException(err.GetString());
             Threads=doc.RootElement.GetProperty("threads").GetInt32();
             LastCost = measure ? new(doc.RootElement.GetProperty("inferMs").GetDouble(), firstLoadMs) : null;
             firstLoadMs = 0;
             return doc.RootElement.GetProperty("p").Deserialize<double[]>()!;
-        } catch {
-            lock(gate) { if (child != null && process == child) Stop(); }
-            throw;
+        } catch (Exception ex) {
+            // stdout can close before the last Python traceback arrives on stderr.
+            if (child != null && stderrEnded is { } ended)
+                await Task.WhenAny(ended.Task, Task.Delay(300)).ConfigureAwait(false);
+            string detail;
+            lock (gate) {
+                lock (stderr) { detail = stderr.ToString(); stderrEnded = null; }
+                if (child != null && process == child) {
+                    if (child.HasExited) detail += $"\nExit code 0x{child.ExitCode:X8}";
+                    Stop();
+                }
+            }
+            if (closed || ex is ModelFailure) throw;
+            throw new ModelFailure(stage, ex, detail);
         } finally { commands.Release(); }
     }
 

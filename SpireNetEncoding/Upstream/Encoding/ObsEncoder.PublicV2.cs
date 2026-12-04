@@ -417,7 +417,7 @@ public sealed partial class ObsEncoder
         {
             seat = 0;
         }
-        Player player = _run.Players[seat];
+        Player player = _ctx.ModelPlayers[seat];
 
         // ---- Item #4: Shop removal count + exact next removal price ----
         int removalsUsed = Math.Max(0, player.ExtraFields.CardShopRemovalsUsed);
@@ -722,7 +722,7 @@ public sealed partial class ObsEncoder
         {
             s = 0;
         }
-        Player player = _run.Players[s];
+        Player player = _ctx.ModelPlayers[s];
         PlayerCombatState? pcs = player.PlayerCombatState;
         if (pcs == null)
         {
@@ -1009,7 +1009,7 @@ public sealed partial class ObsEncoder
         {
             seat = 0;
         }
-        Player player = _run.Players[seat];
+        Player player = _ctx.ModelPlayers[seat];
 
         // 1. Active Reward parent (visible Reward screen behind CardReward / CardSelect / Confirm / Bundle)
         RewardsSetSynchronizer? rss = _ctx.RunManager?.RewardsSetSynchronizer;
@@ -1017,9 +1017,9 @@ public sealed partial class ObsEncoder
         {
             RewardsSet? activeSet = null;
             List<RewardsSetSynchronizer.PlayerRewardState>? states = rss._rewardStates;
-            if (states != null && seat < states.Count)
+            if (states != null && _ctx.GameSeat(seat) < states.Count)
             {
-                List<RewardsSetSynchronizer.RewardsSetState> st = states[seat].rewardsStack;
+                List<RewardsSetSynchronizer.RewardsSetState> st = states[_ctx.GameSeat(seat)].rewardsStack;
                 if (st != null && st.Count > 0)
                 {
                     activeSet = st[st.Count - 1].set;

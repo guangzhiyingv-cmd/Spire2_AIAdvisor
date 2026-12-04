@@ -8,7 +8,7 @@
 git clone --branch main https://github.com/zyf072/Spire2_AIAdvisor.git
 cd Spire2_AIAdvisor
 repo="$(pwd -P)"
-work="$HOME/Spire2-build/2.8.1"
+work="$HOME/Spire2-build/2.8.2"
 mkdir -p "$work/downloads" "$work/out"
 ```
 
@@ -16,14 +16,14 @@ mkdir -p "$work/downloads" "$work/out"
 
 > 先读 README-Mac.md，检查当前分支和工作区。我要修改【填需求】。请根据改动选择安装器、正式版或 Beta 版的构建流程，并说明实际测试了哪些平台。
 
-本文的基线是模组 **2.8.1**。安装器权限修复在 `main` 的 `7ee6170`，晚于 `v2.8.1` 标签。获取源码从 `main` 开始；获取已修复的四个安装包从 Release 下载。后面的命令沿用上面的 `repo` 和 `work` 变量。[2.8.1 下载页](https://github.com/zyf072/Spire2_AIAdvisor/releases/tag/v2.8.1)
+本文以 [2.8.2](https://github.com/zyf072/Spire2_AIAdvisor/releases/tag/v2.8.2) 为基线。需要复现发布版本时，在干净的工作区运行 `git switch --detach v2.8.2`。后面的命令沿用上面的 `repo` 和 `work` 变量。
 
 ## 按改动找入口
 
 | 要改什么 | 源码入口 | 怎样验证 |
 | --- | --- | --- |
 | 安装、更新、卸载、目录授权 | `distribution/installer/main.go`、`main_test.go`、同目录的《安装与使用.md》 | 在 Mac 跑 Go 测试和实际安装，再交叉编译 Windows 安装器 |
-| AI 面板、决策、接管 | `Advisor.cs`、`Panel.cs`、`CombatPilot.cs`、`RunPilot.cs` | 编译目标游戏版本，在游戏中验证相应操作 |
+| AI 面板、存档提醒、决策、接管 | `SaveMonitor.cs`、`Advisor.cs`、`Panel.cs`、`CombatPilot.cs`、`RunPilot.cs` | 编译目标游戏版本，在游戏中验证相应操作 |
 | 模型启动、下载、推理 | `RuntimeFiles.cs`、`LegacyModels.cs`、`worker.py`、`spirenet/` | 查看游戏日志；改推理时在真实对局或 `probes/` 样本上跑一次 |
 | 卡牌统计、编码、本地化 | `CardPick*.cs`、`cardstats/`、`Encoder/`、`SpireNetEncoding/`、`localization/` | 验证改动的界面或决策场景；设置文案由 `build_localization.gd` 打入 PCK |
 
@@ -43,7 +43,7 @@ cd "$repo"
 **只改安装器时**，可直接复用对应版本已发布的完整 ZIP。以下命令使用 GitHub CLI 下载基线，再用系统的 `zip` 更新副本。正式版和 Beta 版各有独立的游戏负载，分别保留。若本次还改了安装说明，将相应改动合入每份包的 `安装资源/安装与使用.md`，保留各版本自己的说明。
 
 ```sh
-gh release download v2.8.1 --repo zyf072/Spire2_AIAdvisor --pattern '*.zip' --dir "$work/downloads" --skip-existing
+gh release download v2.8.2 --repo zyf072/Spire2_AIAdvisor --pattern '*.zip' --dir "$work/downloads" --skip-existing
 (
   set -eu
   stage="$(mktemp -d)"
@@ -73,14 +73,14 @@ Mac ZIP 顶层的 `安装或卸载.command` 会启动 `安装资源/安装程序
 | 游戏分支 | 对应源码 | 构建选项 | 发布包中应更新的文件 |
 | --- | --- | --- | --- |
 | Beta `v0.114.0` | 仓库根目录 | 默认 | `AlphaDefectAdvisor-0.114.0.bin` |
-| 正式版 `v0.111.1` | [正式版 2.8.1 源码快照](distribution/sources/stable-adapter-2.8.1-v0.111.1.zip) | `-p:DefineConstants=STS2_STABLE` | `AlphaDefectAdvisor-0.111.1.bin` |
+| 正式版 `v0.111.1` | [正式版 2.8.2 源码快照](distribution/sources/stable-adapter-2.8.2-v0.111.1.zip) | `-p:DefineConstants=STS2_STABLE` | `AlphaDefectAdvisor-0.111.1.bin` |
 
 **准备引用。** 在 Steam 用「管理 → 浏览本地文件」找到对应版本的游戏。在终端把游戏目录拖到 `find` 命令后，查找 `sts2.dll`。将同时含有 `sts2.dll`、`GodotSharp.dll`、`0Harmony.dll` 的目录设为 `game_dir`。BaseLib v3.4.8 可以直接从对应的安装包取出。以下以正式版为例：
 
 ```sh
 game_dir="/替换为对应版本的程序集目录"
 base="$work/BaseLib-v3.4.8.dll"
-unzip -p "$work/downloads/AIAdvisor-2.8.1-Stable-v0.111.1-macOS-Apple-Silicon.zip" '安装资源/BaseLib/BaseLib.dll' > "$base"
+unzip -p "$work/downloads/AIAdvisor-2.8.2-Stable-v0.111.1-macOS-Apple-Silicon.zip" '安装资源/BaseLib/BaseLib.dll' > "$base"
 ls -l "$game_dir/sts2.dll" "$game_dir/GodotSharp.dll" "$game_dir/0Harmony.dll" "$base"
 dotnet --list-sdks
 ```
@@ -101,7 +101,8 @@ dotnet build "$repo/AlphaDefectAdvisor.csproj" -c Release \
 
 # 正式版，切换 game_dir 到 v0.111.1 后执行
 stable="$work/stable-src"
-unzip -n "$repo/distribution/sources/stable-adapter-2.8.1-v0.111.1.zip" -d "$stable"
+unzip -n "$repo/distribution/sources/stable-adapter-2.8.2-v0.111.1.zip" -d "$stable"
+# 快照已包含发布时的共用代码。后续修改共用文件时，请同步到两个工程。
 dotnet build "$stable/AlphaDefectAdvisor.csproj" -c Release \
   "-p:GameDir=$game_dir" "-p:BaseLibPath=$base" -p:DefineConstants=STS2_STABLE
 ```
@@ -112,7 +113,7 @@ dotnet build "$stable/AlphaDefectAdvisor.csproj" -c Release \
 
 - **模型与运行环境**：六个 SpireNet 权重已随 Git 源码提供，可运行 `(cd "$repo/spirenet/models" && shasum -a 256 -c SHA256SUMS)`。平台运行环境、BaseLib 和已构建的 PCK 可从对应 Release ZIP 的 `安装资源/` 取回。
 - **游戏负载有改动**：以同分支、同平台的 Release ZIP 为底包，替换 `安装资源/AlphaDefectAdvisor/` 下实际变更的文件。对每个变更条目重算 SHA-256，写入 `安装资源/清单.json` 的 `Files.AlphaDefectAdvisor`，键为模组内相对路径。安装器会逐文件核对这些值。仅更新安装器可执行文件时使用上面的 ZIP 更新命令即可。
-- **旧打包脚本**：`distribution/build_installer.py` 依赖本机 `release/` 下的 2.5.0 旧包、PCK 和已编译 DLL。当前 2.8.1 安装包使用“加载器 DLL + 版本适配器 BIN”的布局。全新克隆优先用本页的 Release 底包流程。
-- **交付给玩家**：代码提交与 Release 附件是两步。用户要求发布安装包时，上传实际生成的 ZIP，逐份核对 GitHub 附件的文件大小和 SHA-256，并打开 README 中对应的下载链接检查。2.8.1 权限修复的四个包已按这个流程发布。
+- **旧打包脚本**：`distribution/build_installer.py` 依赖本机 `release/` 下的 2.5.0 旧包、PCK 和已编译 DLL。当前 2.8.2 安装包使用“加载器 DLL + 版本适配器 BIN”的布局。全新克隆优先用本页的 Release 底包流程。
+- **交付给玩家**：代码提交与 Release 附件是两步。用户要求发布安装包时，上传实际生成的 ZIP，逐份核对 GitHub 附件的文件大小和 SHA-256，并打开 README 中对应的下载链接检查。
 
-2.8.1 交接时，已在 Windows 使用上述正式版和 Beta 版的游戏引用编译两套 C# 源码，并测试过 Windows 缓存授权和安装流程。Mac 系统权限弹窗与游戏内模型启动留待目标 Mac 真机验证。
+2.8.2 的两套适配器均已在 Windows 编译并验证 BaseLib 3.4.8 初始化。双人测试通过本地 FastMP 连接，未验证 Steam 公网或真人五人联机。Mac 安装授权和游戏运行仍需真机验证。
