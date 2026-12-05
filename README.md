@@ -6,15 +6,14 @@
 
 ## 下载 3.0.0
 
-| 平台 | 下载 | 安装方式 |
+按游戏版本和系统下载**一个**安装包。新装和升级都用同一个入口。
+
+| 游戏版本 | Windows x64 | Mac（Apple 芯片） |
 | --- | --- | --- |
-| Windows x64 | **[推荐安装器](https://github.com/zyf072/Spire2_AIAdvisor/releases/download/v3.0.0/AIAdvisor-3.0.0-Windows-Installer.zip)** | 完整解压并运行安装程序。包含 BaseLib 3.4.9 和兼容组件 |
-| Windows x64 | [手动安装包](https://github.com/zyf072/Spire2_AIAdvisor/releases/download/v3.0.0/AIAdvisor-3.0.0-Windows-x64.zip) | 自行准备依赖 |
-| Apple 芯片 Mac | [手动安装包](https://github.com/zyf072/Spire2_AIAdvisor/releases/download/v3.0.0/AIAdvisor-3.0.0-macOS-Apple-Silicon-Manual.zip) | macOS 12 及以上，沿用原运行环境，本次未在 Mac 实机验证 |
+| 正式版 v0.111.1（五角色） | [下载 472.4 MB](https://github.com/zyf072/Spire2_AIAdvisor/releases/download/v3.0.0/AIAdvisor-3.0.0-Stable-v0.111.1-Windows-x64.zip) | [下载 495.7 MB](https://github.com/zyf072/Spire2_AIAdvisor/releases/download/v3.0.0/AIAdvisor-3.0.0-Stable-v0.111.1-macOS-Apple-Silicon.zip) |
+| 测试版 v0.114.0（含愚者） | [下载 542.2 MB](https://github.com/zyf072/Spire2_AIAdvisor/releases/download/v3.0.0/AIAdvisor-3.0.0-Beta-v0.114.0-Windows-x64.zip) | [下载 565.5 MB](https://github.com/zyf072/Spire2_AIAdvisor/releases/download/v3.0.0/AIAdvisor-3.0.0-Beta-v0.114.0-macOS-Apple-Silicon.zip) |
 
-手动安装时，退出游戏，将压缩包内的 `AlphaDefectAdvisor` 文件夹放到游戏的 `mods` 目录。Mac 的目录在 `SlayTheSpire2.app/Contents/MacOS/mods`。启用 BaseLib 3.4.9 或以上版本及相应兼容组件。请只启用一份本模组。
-
-[全部安装包和增量更新](https://github.com/zyf072/Spire2_AIAdvisor/releases/tag/v3.0.0) · [本地诊断与存档恢复指南](https://github.com/zyf072/Spire2_AIAdvisor/releases/download/v3.0.0/AIAdvisor-3.0.0-Guide-zh.md) · [文件校验值](https://github.com/zyf072/Spire2_AIAdvisor/releases/download/v3.0.0/SHA256SUMS.txt)
+[本地诊断与恢复指南](https://github.com/zyf072/Spire2_AIAdvisor/blob/main/docs/3.0.0/详细修改与恢复指南.md) · [F7 存档保护](https://github.com/zyf072/Spire2_AIAdvisor/blob/main/docs/3.0.0/F7与存档自动恢复.md) · [核验记录](https://github.com/zyf072/Spire2_AIAdvisor/blob/main/docs/3.0.0/核验记录.md) · [SHA-256](https://github.com/zyf072/Spire2_AIAdvisor/blob/main/docs/3.0.0/SHA256SUMS.txt)
 
 ## 重要通知
 
@@ -22,14 +21,13 @@
 
 上文保留工坊原通知，供仍收到 2.1.1 的玩家核对。工坊说明与订阅文件可能不同步，请以游戏模组列表里实际加载的版本为准。GitHub 上方下载链接直接提供 3.0.0。
 
-如果你已经安装过早期 3.0.0，可使用[存档保护更新补丁](https://github.com/zyf072/Spire2_AIAdvisor/releases/download/v3.0.0/AIAdvisor-3.0.0-SaveRecovery.zip)。退出游戏后将压缩包内的模组文件夹合并到原安装目录。需要精简运行环境时请使用完整包。
+## 安装与更新
 
-## Windows 安装器
+退出游戏，完整解压 ZIP。Windows 双击「安装或卸载.exe」，Mac 双击「安装或卸载.command」。核对游戏目录，选择 **1 安装或更新**。需要 BaseLib 时可选 **2** 安装随包的 3.4.9 和兼容组件。
 
-1. 退出游戏，把下载的 ZIP **完整解压**到普通文件夹。启动文件和「安装资源」文件夹应位于同一层。
-2. 双击 `安装或卸载.exe`。在安装器主菜单输入 **1** 并回车，核对游戏目录。若安装器找不到游戏，可在 Steam 库右键《杀戮尖塔 2》，选择「管理 → 浏览本地文件」，将打开的目录粘贴给安装器。
-3. 如果提示缺少 **BaseLib**，在依赖选择菜单输入 **2** 可安装随包提供的依赖和兼容性组件（3.0.0 随包提供 v3.4.9）。也可以选择创意工坊订阅，等 Steam 下载完成后再运行安装器。
-4. 看到「安装完成」后启动游戏。在模组列表中启用 BaseLib、兼容性组件和「AI决策学习」，按游戏提示重启。
+安装器会核验新文件，自动替换游戏 `mods` 目录下能识别的本地旧版，包括改过文件夹名的同 ID 副本。存档、设置和额外模型会保留。切换游戏分支时，重新运行对应包的安装器。工坊订阅由 Steam 管理，请避免同时启用两个来源。
+
+看到「安装完成」后启动游戏，在模组列表中启用 BaseLib、兼容组件和「AI决策学习」，按游戏提示重启。
 
 ## 更新和故障排查
 
@@ -67,7 +65,7 @@ Windows 用户可在报错后按 Win + R，输入 `%APPDATA%\SlayTheSpire2\logs`
 
 单人启用局内分析时，无需开启接管即可自动领取战后独立金币和遗物。自动领金币前会核验战后存档，每个档位通常只保留最近一份。核验失败会暂停自动领奖并重试。互斥奖励保留选择，联机由玩家领取。全程接管仍按接管逻辑操作。
 
-Windows 完整包已精简运行环境，保留六角色原始 FP32 权重。新版安装器升级时只移除名称和校验值均匹配的已淘汰文件，同名自定义模型会保留。完整包首次启动会解压到新的缓存目录，旧缓存不会自动删除。只更新代码的增量包会沿用已有运行环境。
+两个系统均随包提供 CPU 推理环境，模型安装时无损还原并校验。首次启动会解压运行环境，已有缓存会保留。
 
 Windows 下若主缓存和备用缓存都无法使用，且检测到可安全修复的目录权限问题，会弹窗请求授权。确认后只修复所列缓存目录的当前账户权限，再自动重试。取消后本次启动不再询问。
 
@@ -83,14 +81,14 @@ Windows 下若主缓存和备用缓存都无法使用，且检测到可安全修
 
 ## 从源码构建
 
-完整安装包已经含有六角色权重。仅从 Git 克隆源码时，需要另外恢复权重。使用 Python 3.11 或更高版本，在仓库根目录执行以下命令，脚本会逐一核对 `spirenet/models/SHA256SUMS`，保留已有的自定义文件。
+从源码构建时，请用任一测试版安装包恢复全部六个角色的权重。使用 Python 3.11 或更高版本，脚本会逐个核对 SHA-256，遇到同名但内容不同的文件会停止。
 
 ```sh
-gh release download v3.0.0 --repo zyf072/Spire2_AIAdvisor --pattern AIAdvisor-3.0.0-Update.zip
-python distribution/restore-weights.py AIAdvisor-3.0.0-Update.zip
+gh release download v3.0.0 --repo zyf072/Spire2_AIAdvisor --pattern AIAdvisor-3.0.0-Beta-v0.114.0-Windows-x64.zip
+python distribution/restore-weights.py AIAdvisor-3.0.0-Beta-v0.114.0-Windows-x64.zip
 ```
 
-也可直接下载手动安装包，将其路径传给同一脚本。测试版适配器使用仓库根目录源码，正式版见[对应源码快照](distribution/sources/stable-adapter-3.0.0-v0.111.1.zip)。[Mac 开发交接指南](README-Mac.md)中的旧版构建示例以 v2.8.2 为基线。
+测试版适配器使用仓库根目录源码，正式版见[对应源码快照](distribution/sources/stable-adapter-3.0.0-v0.111.1.zip)。[Mac 开发交接指南](README-Mac.md)中的旧版构建示例以 v2.8.2 为基线。
 
 
 ## 许可与来源

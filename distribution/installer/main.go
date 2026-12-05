@@ -28,8 +28,8 @@ const workshop = "https://steamcommunity.com/sharedfiles/filedetails/?id=3737335
 type manifest struct{ ID, Version string }
 type files map[string]string
 type bundle struct {
-	Version, BaseVersion, Platform string
-	Files                          map[string]files
+	Version, BaseVersion, Platform, GameVersion string
+	Files                                       map[string]files
 }
 
 var join = filepath.Join
@@ -313,24 +313,70 @@ func restorePlanes(out io.Writer, in io.Reader) error {
 // Only exact, previously shipped files may be left behind during migration.
 // A custom checkpoint at the same path must survive the upgrade.
 var retiredFiles = map[string][]string{
-	"spirenet/catalog_features.npz":                 {"a1dda63b90bbb7af4865f024142a1a6aeba5581313f99cffecf0f88f7d24d777"},
-	"spirenet/models/DEFECT-S48-v31332-ema.pt":      {"2d01ed05a3e529097b34e0dc906e9ce9b97beb3f5f1f783fbfcf468b24be774f"},
-	"spirenet/models/FOOL-S44f-v186154-ema.pt":      {"c699cea2f6c8295ec1e2ce4eda685dfe451401ed8de6cf99e8e34c941f04a380"},
-	"spirenet/models/IRONCLAD-S49-v41954-ema.pt":    {"7834cb9f99c75aaee9eb7b919f4fcf1b2ed443b529907e9d014df23ee33fc686"},
-	"spirenet/models/NECROBINDER-S50-v43692-ema.pt": {"6bc382f55902d4c4441d21909ce89d819ee787d1d82b4f337d38f704f41ab0f1"},
-	"spirenet/models/REGENT-S58-v8515-ema.pt":       {"9df4b0e869a022458eb61ce163fbf0227a0f36a7cff7135e5fb6c4188a4841f2"},
-	"spirenet/models/SILENT-S35v3-v133333-ema.pt":   {"b3b7951fce2e4c98fad5dbe3165e62cd116ed1bb883838f62853fc3ed594c3dc"},
-	"spirenet/spire/_native.cp312-win_amd64.pyd":    {"90250b409f801802dde937744892410f22f51f210f66b2dbdf863afe421c100a"},
-	"models/fool_ema_v24181.pt":                     {"6ea4fdc5fbb49cb61558f45269a3b2194b54b9dce5969662bc64745a0e99241d", "03ee53364388993203b6ce6764ef957df804a2b53820cd6a8098aee0cad66234"},
-	"models/ironclad_ema_v24782.pt":                 {"78ba58312335b1a49823fdaf6aa263ee46f9dae46b5d4753bc609eb671588f20", "435f2049da297e10aa156f6021079559e24c5ed9c48aae754a448c4fa1f8452f"},
-	"models/necrobinder_raw_v25875.pt":              {"587be7c75b4b19ecc2c8694894e12dc122d5db0da0a0738f94a07749a9d8d674", "af1e07aa05dfff0ec296b444094948b514de64f82f356aaa3d7a8daa1cebaebc"},
-	"models/regent_student_e8.pt":                   {"744256ed7049691f0e25c61d58f892d244cecc92ad34ec864c81dd21776c478d", "95af3683613cc7c1d151ab5a91e635f578e33d52a43ad66bd2b81e5636b0b408"},
-	"models/silent_ema_v26428.pt":                   {"800b8cc293d834661c890deb72fc7940ed85766e767e58a84cdd5495b6d85d82", "8b0eb274723ee932b02c12f6a71021021bf2108b3eb6af1c7e3f534cb64916f2"},
-	"models/student_e_v165018.pt":                   {"f51545673c578e0d2970a3cf1fd5cb47fd894bc4bbbdcfe962c2b472828ac44e", "6a6a6681629b3f1195630d7da069f465927c63e4abac4fe35bca75350e7b5479"},
-	"spirenet/models/defect-19m-ema.pt":             {"8397ef85d7c9ef1bd469f3c98471b67d5dea43c7afbc408943d4ae5d13dad277"},
-	"spirenet/models/fool-19m-ema.pt":               {"98fb3339937a53371a374d9a961b4dd58ec5e1c15e518d38d9bb44929d4bcfe7"},
-	"spirenet/models/ironclad-4m-ema.pt":            {"843acad778268cac5f5c5afe5c0c412d9ae7fd4c30ac6397b58d4082a114fc17"},
-	"spirenet/models/silent-19m-ema.pt":             {"caba22ade6d20ec966436d5492ed3d6ebca47a9d70695536f3084df2e0bb5159"},
+	"spirenet/models/FOOL-s44fr4-h15-v255133-ema.pt": {"579f2cad5bc2076ba39a35d7050fe924ad33d67e2e74370f56037322ac9d52c0"},
+	"spirenet/catalog_features.npz":                  {"a1dda63b90bbb7af4865f024142a1a6aeba5581313f99cffecf0f88f7d24d777"},
+	"spirenet/models/DEFECT-S48-v31332-ema.pt":       {"2d01ed05a3e529097b34e0dc906e9ce9b97beb3f5f1f783fbfcf468b24be774f"},
+	"spirenet/models/FOOL-S44f-v186154-ema.pt":       {"c699cea2f6c8295ec1e2ce4eda685dfe451401ed8de6cf99e8e34c941f04a380"},
+	"spirenet/models/IRONCLAD-S49-v41954-ema.pt":     {"7834cb9f99c75aaee9eb7b919f4fcf1b2ed443b529907e9d014df23ee33fc686"},
+	"spirenet/models/NECROBINDER-S50-v43692-ema.pt":  {"6bc382f55902d4c4441d21909ce89d819ee787d1d82b4f337d38f704f41ab0f1"},
+	"spirenet/models/REGENT-S58-v8515-ema.pt":        {"9df4b0e869a022458eb61ce163fbf0227a0f36a7cff7135e5fb6c4188a4841f2"},
+	"spirenet/models/SILENT-S35v3-v133333-ema.pt":    {"b3b7951fce2e4c98fad5dbe3165e62cd116ed1bb883838f62853fc3ed594c3dc"},
+	"spirenet/spire/_native.cp312-win_amd64.pyd":     {"90250b409f801802dde937744892410f22f51f210f66b2dbdf863afe421c100a"},
+	"models/fool_ema_v24181.pt":                      {"6ea4fdc5fbb49cb61558f45269a3b2194b54b9dce5969662bc64745a0e99241d", "03ee53364388993203b6ce6764ef957df804a2b53820cd6a8098aee0cad66234"},
+	"models/ironclad_ema_v24782.pt":                  {"78ba58312335b1a49823fdaf6aa263ee46f9dae46b5d4753bc609eb671588f20", "435f2049da297e10aa156f6021079559e24c5ed9c48aae754a448c4fa1f8452f"},
+	"models/necrobinder_raw_v25875.pt":               {"587be7c75b4b19ecc2c8694894e12dc122d5db0da0a0738f94a07749a9d8d674", "af1e07aa05dfff0ec296b444094948b514de64f82f356aaa3d7a8daa1cebaebc"},
+	"models/regent_student_e8.pt":                    {"744256ed7049691f0e25c61d58f892d244cecc92ad34ec864c81dd21776c478d", "95af3683613cc7c1d151ab5a91e635f578e33d52a43ad66bd2b81e5636b0b408"},
+	"models/silent_ema_v26428.pt":                    {"800b8cc293d834661c890deb72fc7940ed85766e767e58a84cdd5495b6d85d82", "8b0eb274723ee932b02c12f6a71021021bf2108b3eb6af1c7e3f534cb64916f2"},
+	"models/student_e_v165018.pt":                    {"f51545673c578e0d2970a3cf1fd5cb47fd894bc4bbbdcfe962c2b472828ac44e", "6a6a6681629b3f1195630d7da069f465927c63e4abac4fe35bca75350e7b5479"},
+	"spirenet/models/defect-19m-ema.pt":              {"8397ef85d7c9ef1bd469f3c98471b67d5dea43c7afbc408943d4ae5d13dad277"},
+	"spirenet/models/fool-19m-ema.pt":                {"98fb3339937a53371a374d9a961b4dd58ec5e1c15e518d38d9bb44929d4bcfe7"},
+	"spirenet/models/ironclad-4m-ema.pt":             {"843acad778268cac5f5c5afe5c0c412d9ae7fd4c30ac6397b58d4082a114fc17"},
+	"spirenet/models/silent-19m-ema.pt":              {"caba22ade6d20ec966436d5492ed3d6ebca47a9d70695536f3084df2e0bb5159"},
+}
+
+func checkGame(bin, want string) error {
+	dirs := []string{bin}
+	if filepath.Base(bin) == "MacOS" {
+		dirs = append(dirs, join(bin, "..", "Resources"), join(bin, "..", "..", ".."))
+	}
+	for _, dir := range dirs {
+		var info struct{ Version string }
+		if readJSON(join(dir, "release_info.json"), &info) != nil {
+			continue
+		}
+		got := strings.TrimLeft(strings.TrimSpace(info.Version), "vV")
+		if (got == "0.111.1" || got == "0.114.0") && got != want {
+			return fmt.Errorf("游戏是 v%s，此包适用于 v%s。请下载对应版本的安装包", got, want)
+		}
+		if got == want {
+			return nil
+		}
+	}
+	fmt.Printf("未识别游戏版本，请确认当前游戏适用于 v%s。\n", want)
+	return nil
+}
+
+func obsolete(rel string) bool {
+	switch rel {
+	case "runtime.pack", "runtime.sha256", "runtime-osx-arm64.pack", "runtime-osx-arm64.sha256":
+		return true
+	}
+	return (strings.HasPrefix(rel, advisor+"-0.") && filepath.Base(rel) == rel && strings.HasSuffix(rel, ".bin")) ||
+		(strings.HasPrefix(rel, "spirenet/probes/FOOL/") && strings.HasSuffix(rel, ".frame")) ||
+		(strings.Contains("/"+rel, "/__pycache__/") && strings.HasSuffix(rel, ".pyc"))
+}
+
+func fileHash(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err = io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%x", h.Sum(nil)), nil
 }
 
 func updateMod(bin, resources, id string, owned files, install bool) error {
@@ -358,8 +404,42 @@ func updateMod(bin, resources, id string, owned files, install bool) error {
 	if exists && !info.IsDir() {
 		return fmt.Errorf("目标目录不是可识别的 %s 安装，请检查 %s", id, dst)
 	}
-	recognized := exists && readManifest(dst, id).ID == id
-	if !recognized && !install {
+	var roots []string
+	if exists {
+		m := readManifest(dst, id)
+		if m.ID != id && regular(join(dst, id+".json")) {
+			return fmt.Errorf("无法识别已有清单，已保留 %s", dst)
+		}
+		if m.ID == id || install {
+			roots = append(roots, dst)
+		}
+	}
+	// Only local, top-level installs with the exact manifest ID are ours.
+	if id == advisor {
+		entries, e := os.ReadDir(mods)
+		if e != nil {
+			return e
+		}
+		for _, d := range entries {
+			path := join(mods, d.Name())
+			if !d.IsDir() || path == dst {
+				continue
+			}
+			if exists {
+				fi, e := d.Info()
+				if e != nil {
+					return e
+				}
+				if os.SameFile(info, fi) {
+					continue
+				}
+			}
+			if readManifest(path, id).ID == id {
+				roots = append(roots, path)
+			}
+		}
+	}
+	if len(roots) == 0 && !install {
 		fmt.Println("此位置未安装本模组。")
 		return nil
 	}
@@ -377,15 +457,17 @@ func updateMod(bin, resources, id string, owned files, install bool) error {
 	if err = os.Mkdir(stage, 0755); err != nil {
 		return err
 	}
-	if exists {
-		err = filepath.WalkDir(dst, func(path string, d fs.DirEntry, e error) error {
+	archive := join(temp, "extras")
+	for _, root := range roots {
+		recognized := readManifest(root, id).ID == id
+		err = filepath.WalkDir(root, func(path string, d fs.DirEntry, e error) error {
 			if e != nil {
 				return e
 			}
-			if path == dst {
+			if path == root {
 				return nil
 			}
-			rel, e := filepath.Rel(dst, path)
+			rel, e := filepath.Rel(root, path)
 			if e != nil {
 				return e
 			}
@@ -404,27 +486,48 @@ func updateMod(bin, resources, id string, owned files, install bool) error {
 			if !d.Type().IsRegular() {
 				return fmt.Errorf("无法迁移特殊文件：%s", path)
 			}
+			name := filepath.ToSlash(rel)
+			target := join(stage, rel)
+			preserveOutside := false
 			if recognized && id == advisor {
-				if hashes := retiredFiles[filepath.ToSlash(rel)]; len(hashes) > 0 {
-					file, err := os.Open(path)
-					if err != nil {
-						return err
+				if obsolete(name) {
+					return nil
+				}
+				if hashes := retiredFiles[name]; len(hashes) > 0 {
+					sum, e := fileHash(path)
+					if e != nil {
+						return e
 					}
-					digest := sha256.New()
-					_, err = io.Copy(digest, file)
-					file.Close()
-					if err != nil {
-						return err
-					}
-					for _, hash := range hashes {
-						if fmt.Sprintf("%x", digest.Sum(nil)) == hash {
+					for _, old := range hashes {
+						if sum == old {
 							return nil
 						}
 					}
 				}
+				// Keep unfamiliar old executable files out of the new mod search path.
+				switch strings.ToLower(filepath.Ext(name)) {
+				case ".dll", ".pck", ".py", ".pyd", ".exe", ".so", ".dylib":
+					preserveOutside = true
+				}
 			}
-
-			_, e = copyFile(path, join(stage, rel))
+			if regular(target) {
+				a, e := fileHash(path)
+				if e != nil {
+					return e
+				}
+				b, e := fileHash(target)
+				if e != nil {
+					return e
+				}
+				if a == b {
+					return nil
+				}
+				preserveOutside = true
+			}
+			if preserveOutside {
+				target = join(archive, filepath.Base(root), rel)
+			}
+			_, e = copyFile(path, target)
 			return e
 		})
 		if err != nil {
@@ -450,23 +553,39 @@ func updateMod(bin, resources, id string, owned files, install bool) error {
 	if err != nil {
 		return err
 	}
-	backup := join(temp, "old")
-	if exists {
-		if err = os.Rename(dst, backup); err != nil {
-			return fmt.Errorf("无法替换目录，请退出游戏后重试：%w", err)
+	backup := func(i int) string { return join(temp, fmt.Sprintf("old-%d", i)) }
+	rollback := func(n int, cause error) error {
+		for i := n - 1; i >= 0; i-- {
+			if e := os.Rename(backup(i), roots[i]); e != nil {
+				keepBackup = true
+			}
 		}
+		if keepBackup {
+			return fmt.Errorf("无法完整还原，原文件保存在 %s：%w", temp, cause)
+		}
+		return cause
+	}
+	for i, root := range roots {
+		if err = os.Rename(root, backup(i)); err != nil {
+			return rollback(i, fmt.Errorf("无法替换目录，请退出游戏后重试：%w", err))
+		}
+	}
+	if _, e := os.Stat(archive); e == nil {
+		saved := temp + "-preserved"
+		if err = os.Rename(archive, saved); err != nil {
+			return rollback(len(roots), err)
+		}
+		fmt.Println("额外文件已另存到", saved)
+	} else if !os.IsNotExist(e) {
+		return rollback(len(roots), e)
 	}
 	if len(entries) > 0 {
 		if err = os.Rename(stage, dst); err != nil {
-			if exists {
-				if restore := os.Rename(backup, dst); restore != nil {
-					keepBackup = true
-					// Installation must stop for recovery, even on a permission error.
-					return fmt.Errorf("恢复失败，原文件保存在 %s：%v", backup, restore)
-				}
-			}
-			return err
+			return rollback(len(roots), err)
 		}
+	}
+	if id == advisor && len(roots) > 0 {
+		fmt.Printf("已清理本地旧安装（%d 个目录）。\n", len(roots))
 	}
 	return nil
 }
@@ -766,7 +885,7 @@ func run() error {
 	if b.Platform != runtime.GOOS {
 		return errors.New("安装包与操作系统不匹配")
 	}
-	fmt.Printf("AI 决策学习 %s\n\n", b.Version)
+	fmt.Printf("AI 决策学习 %s    游戏 v%s\n\n", b.Version, b.GameVersion)
 	libs := libraries(steamRoots())
 	bin, err := selectGame(libs)
 	if err != nil {
@@ -788,6 +907,9 @@ func run() error {
 		return errors.New("选项无效")
 	}
 	if choice == "1" {
+		if err := checkGame(bin, b.GameVersion); err != nil {
+			return err
+		}
 		config, err := os.UserConfigDir()
 		if err != nil {
 			return fmt.Errorf("无法定位当前玩家的模型缓存：%w", err)

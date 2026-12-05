@@ -1,0 +1,4 @@
+0e1c677b4118fba6c72f9f9b9a02b12c773f2ff210e83a2cb206f5255bdc316a  AIAdvisor-3.0.0-Stable-v0.111.1-Windows-x64.zip
+9c0ced943a2a21cabfa799815f12efbaf07f75dba75477d35b6d1d242234bd52  AIAdvisor-3.0.0-Stable-v0.111.1-macOS-Apple-Silicon.zip
+cc8df84d069d3ea38a2e7152ba1b26efae9fbd3fdb48f0e929a570746ab67114  AIAdvisor-3.0.0-Beta-v0.114.0-Windows-x64.zip
+8ca30510f79b6318d5a8b58d2bd0dc2bd70b6d225f0a1d54afb42fb668dda84d  AIAdvisor-3.0.0-Beta-v0.114.0-macOS-Apple-Silicon.zip

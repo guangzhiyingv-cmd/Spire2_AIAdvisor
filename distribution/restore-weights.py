@@ -27,8 +27,23 @@ def restore(archive, dest):
                     raise ValueError(f"Local checkpoint differs, left untouched: {target}")
                 continue
             staged = Path(tmp) / name
-            with bundle.open("AlphaDefectAdvisor/spirenet/models/" + name) as src, staged.open("xb") as dst:
-                shutil.copyfileobj(src, dst)
+            plain = "AlphaDefectAdvisor/spirenet/models/" + name
+            packed = "安装资源/" + plain + ".planes"
+            if packed in bundle.namelist():
+                with bundle.open(packed) as src, staged.open("xb") as dst:
+                    while block := src.read(1 << 20):
+                        raw = bytearray(len(block))
+                        start = 0
+                        for lane in range(4):
+                            end = start + len(range(lane, len(block), 4))
+                            raw[lane::4] = block[start:end]
+                            start = end
+                        dst.write(raw)
+            elif plain in bundle.namelist():
+                with bundle.open(plain) as src, staged.open("xb") as dst:
+                    shutil.copyfileobj(src, dst)
+            else:
+                raise ValueError(f"Missing {name}. Use the Beta installer ZIP for all six roles.")
             if digest(staged) != expected:
                 raise ValueError(f"Checksum mismatch: {name}")
             pending.append((staged, target))
@@ -41,5 +56,5 @@ def restore(archive, dest):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("archive", type=Path, help="3.0.0 Update or manual install ZIP")
+    parser.add_argument("archive", type=Path, help="3.0.0 Beta installer ZIP (Windows or Mac)")
     restore(parser.parse_args().archive, Path(__file__).resolve().parents[1] / "spirenet/models")

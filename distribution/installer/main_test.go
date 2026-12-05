@@ -225,6 +225,9 @@ func TestPackagedInstall(t *testing.T) {
 	}
 	game := t.TempDir()
 	// Exercise the upgrade path from the previously bundled dependency.
+	oldAdvisor := join(game, "mods", "renamed-advisor")
+	put(t, join(oldAdvisor, advisor+".json"), `{"id":"AlphaDefectAdvisor","version":"2.9.4"}`)
+	put(t, join(oldAdvisor, advisor+".dll"), "old")
 	old := join(game, "mods", base)
 	if err := os.MkdirAll(old, 0755); err != nil {
 		t.Fatal(err)
@@ -235,6 +238,16 @@ func TestPackagedInstall(t *testing.T) {
 	for _, id := range []string{base, advisor} {
 		if err := updateMod(game, dir, id, index.Files[id], true); err != nil {
 			t.Fatal(err)
+		}
+	}
+	if regular(join(oldAdvisor, advisor+".dll")) {
+		t.Fatal("duplicate install remains")
+	}
+	for id, files := range index.Files {
+		for path, want := range files {
+			if got, e := fileHash(join(game, "mods", id, path)); e != nil || got != want {
+				t.Fatal(path, e)
+			}
 		}
 	}
 	if version := readManifest(old, base).Version; version != index.BaseVersion || !versionOK(version, "3.4.9") {
@@ -257,5 +270,72 @@ func TestPlaneTail(t *testing.T) {
 	b, err := os.ReadFile(dst)
 	if err != nil || string(b) != "abcdefg" {
 		t.Fatal(string(b), err)
+	}
+}
+
+func put(t *testing.T, path, value string) {
+	t.Helper()
+	if e := os.MkdirAll(filepath.Dir(path), 0755); e != nil {
+		t.Fatal(e)
+	}
+	if e := os.WriteFile(path, []byte(value), 0644); e != nil {
+		t.Fatal(e)
+	}
+}
+
+func TestBranchAndDuplicateUpgrade(t *testing.T) {
+	game := t.TempDir()
+	mods := join(game, "mods")
+	dst, old := join(mods, advisor), join(mods, "旧版")
+	other := join(mods, "SpireAdvisor")
+	res := join(game, "资源")
+	manifest := advisor + ".json"
+	const id = `{"id":"AlphaDefectAdvisor"}`
+	for _, dir := range []string{dst, old} {
+		put(t, join(dir, manifest), id)
+		put(t, join(dir, "runtime-osx-arm64.pack"), "obsolete")
+		put(t, join(dir, advisor+"-0.114.0.bin"), "obsolete")
+		put(t, join(dir, "settings.json"), "mine")
+	}
+	put(t, join(old, "models", "mine.pt"), "custom")
+	put(t, join(old, "old.py"), "extra")
+	put(t, join(other, manifest), `{"id":"SpireAdvisor"}`)
+	put(t, join(res, advisor, manifest), id)
+	owned := files{manifest: "bad"}
+	if updateMod(game, res, advisor, owned, true) == nil || !regular(join(old, manifest)) || !regular(join(dst, manifest)) {
+		t.Fatal("bad payload changed existing installs")
+	}
+	owned[manifest] = fmt.Sprintf("%x", sha256.Sum256([]byte(id)))
+	for _, install := range []bool{true, true, false} {
+		if err := updateMod(game, res, advisor, owned, install); err != nil {
+			t.Fatal(err)
+		}
+		if regular(join(dst, manifest)) != install || regular(join(old, manifest)) || regular(join(dst, "runtime-osx-arm64.pack")) || regular(join(dst, advisor+"-0.114.0.bin")) || regular(join(dst, "old.py")) {
+			t.Fatal("stale install or missing manifest")
+		}
+		for _, path := range []string{join(other, manifest), join(dst, "settings.json"), join(dst, "models", "mine.pt")} {
+			if !regular(path) {
+				t.Fatal("lost", path)
+			}
+		}
+	}
+	archived, err := filepath.Glob(join(game, ".advisor-install-*-preserved", "旧版", "old.py"))
+	if err != nil || len(archived) != 1 {
+		t.Fatal("missing archived file")
+	}
+}
+
+func TestGameBranch(t *testing.T) {
+	for _, mac := range []bool{false, true} {
+		bin := t.TempDir()
+		info := bin
+		if mac {
+			info = join(bin, "Contents", "Resources")
+			bin = join(bin, "Contents", "MacOS")
+		}
+		put(t, join(info, "release_info.json"), `{"version":"v0.111.1"}`)
+		if checkGame(bin, "0.114.0") == nil || checkGame(bin, "0.111.1") != nil {
+			t.Fatal("wrong branch check")
+		}
 	}
 }
