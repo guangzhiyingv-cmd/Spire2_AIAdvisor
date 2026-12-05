@@ -508,6 +508,14 @@ class CycleBan:
         self._rew_target_relics, self._rew_card_keys, self._rew_relic_key = reward_relic_before_card_ids(vocab)
         self._rew_gold_relics, self._rew_gold_key, self._ectoplasm_id = reward_relic_before_gold_ids(vocab)
         self._beneficial_enchants = beneficial_deck_enchant_ids(vocab)
+        self._architect_event_id = (
+            int(vocab["event"].index.get("THE_ARCHITECT", -1)) if "event" in vocab.categories else -1
+        )
+        self._architect_dialogue_id = (
+            int(vocab["event_option_key"].index.get("THE_ARCHITECT.dialogue", -1))
+            if "event_option_key" in vocab.categories
+            else -1
+        )
         self.clear()
 
     def clear(self) -> None:
@@ -553,13 +561,17 @@ class CycleBan:
 
     def observe(self, frame: Frame, sample: Sample, *, extra_bans: Sequence[int] = ()) -> CycleStatus:
         assert self.observed is None, "record the selected action before observing again"
+        status = self._observe_impl(frame, sample, extra_bans=extra_bans)
+        self.observed = (frame.episode_id, frame.step_id)
+        return status
+
+    def _observe_impl(self, frame: Frame, sample: Sample, *, extra_bans: Sequence[int] = ()) -> CycleStatus:
         g = frame.gvals
         room = (frame.episode_id, g[G.ACT_INDEX], g[G.TOTAL_FLOOR], g[G.CUR_ROW],
                 g[G.CUR_COL], g[G.ROOM_TYPE])
         if room != self.room:
             self.clear()
             self.room = room
-        self.observed = (frame.episode_id, frame.step_id)
         self.active_bans = ()
         self.status = _CLEAR
         self.rule_row = self.rule_class = None
@@ -583,7 +595,7 @@ class CycleBan:
             return self.status
 
         self.key = key = state_key(sample)
-        # Multi-card-reward peek-reopen: first time observing a distinct
+        # Multi-card-reward peek-reopen (agy-1129-second-sweep Item 2): first time observing a distinct
         # CARD_REWARD screen after already seeing another pack is genuine epistemic progress (allowing
         # Look A -> Skip -> Look B -> Skip -> return to A), while skipping B still bans B immediately
         # and skipping A again with no newly seen pack re-bans A so exact loops stay strictly bounded.
@@ -721,7 +733,7 @@ class CycleBan:
             and int(g[G.SEL_COUNT]) < int(g[G.SEL_MAX])
         ):
             is_beneficial = False
-            if len(g) > 60 and int(g[60]) in self._beneficial_enchants:
+            if len(g) > int(G.SEL_ENCHANT_ID) and int(g[G.SEL_ENCHANT_ID]) in self._beneficial_enchants:
                 is_beneficial = True
             else:
                 cards = frame.table(Table.CARDS)
@@ -764,12 +776,18 @@ class CycleBan:
         )
 
     def _advances_architect_dialogue(self, frame: Frame, action: int) -> bool:
-        if (frame.kind != Kind.EVENT
-                or self.vocab.name("event", frame.gvals[G.EVENT_ID]) != "THE_ARCHITECT"):
+        if (self._architect_event_id < 0
+                or self._architect_dialogue_id < 0
+                or frame.kind != Kind.EVENT
+                or int(frame.gvals[G.EVENT_ID]) != self._architect_event_id):
             return False
         row = frame.actions[action]
         if row[ActionCol.VERB] != Verb.CHOOSE_OPTION or row[ActionCol.SRC_TABLE] != Table.OPTIONS:
             return False
-        option = frame.table(Table.OPTIONS)[row[ActionCol.SRC_ROW]]
-        return (option[OptionCol.KIND] == OptionKind.EVENT_OPTION
-                and self.vocab.name("event_option_key", int(option[OptionCol.KEY_ID])) == "THE_ARCHITECT.dialogue")
+        opts = frame.table(Table.OPTIONS)
+        opt_row = int(row[ActionCol.SRC_ROW])
+        if not (0 <= opt_row < len(opts)):
+            return False
+        option = opts[opt_row]
+        return (int(option[OptionCol.KIND]) == int(OptionKind.EVENT_OPTION)
+                and int(option[OptionCol.KEY_ID]) == self._architect_dialogue_id)

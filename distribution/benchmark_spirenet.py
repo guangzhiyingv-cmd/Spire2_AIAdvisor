@@ -21,6 +21,7 @@ def main():
     parser.add_argument("--reference-threads", type=int)
     parser.add_argument("--threads", type=int)
     parser.add_argument("--samples", type=int, default=60)
+    parser.add_argument("--same-shape", action="store_true", help="Compare to the previous exact-shape full forward")
     args = parser.parse_args()
     args.threads = args.threads if args.threads is not None else (2 if args.character == "IRONCLAD" else 4)
     args.threads = min(os.cpu_count() or 1, args.threads)
@@ -36,7 +37,11 @@ def main():
     for optimized, threads in [(False, args.reference_threads), (True, args.threads)]:
         torch.set_num_threads(threads)
         start = perf_counter()
-        models.append(Policy(args.character, optimized=optimized))
+        model = Policy(args.character, optimized=optimized or args.same_shape)
+        if not optimized and args.same_shape:
+            model.optimized = False
+            del model.net._inference_table
+        models.append(model)
         loads.append((perf_counter() - start) * 1000)
     thread_counts = [args.reference_threads, args.threads]
     for scene, frame in frames:

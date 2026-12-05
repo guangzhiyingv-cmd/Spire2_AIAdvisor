@@ -28,7 +28,7 @@ namespace AlphaDefectAdvisor;
 
 internal static class SpireNetObservation
 {
-    static int FlagsFor(string role) => role switch { "SILENT" => 795, "DEFECT" => 6939, _ => 15131 };
+    static int FlagsFor(string role) => 134216475;
     const int CatalogHash = unchecked((int)0x94be17d6);
     const int VocabHash = unchecked((int)0x82d83fd5);
     static readonly Dictionary<int, ObsEncoder> Encoders = new();
@@ -38,7 +38,7 @@ internal static class SpireNetObservation
     {
         var json = CanonicalJson.ParseFile(Path.Combine(RuntimeFiles.Mod, "spirenet", "vocab.json"));
         var vocab = VocabSet.FromJson(json);
-        if (vocab.Hash != VocabHash) throw new InvalidDataException("SpireNet v2.1 vocabulary mismatch");
+        if (vocab.Hash != VocabHash) throw new InvalidDataException("SpireNet v2.2 vocabulary mismatch");
         return new ObsEncoder(vocab, new Templates()) {
             Options = EncoderOptions.FromResetFlags(flags, 0, -1), CatalogHash = CatalogHash
         };

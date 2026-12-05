@@ -1,6 +1,4 @@
 using Godot;
-using System.IO.Compression;
-using System.Security.Cryptography;
 using System.Runtime.InteropServices;
 
 namespace AlphaDefectAdvisor;
@@ -9,59 +7,106 @@ internal static class RuntimeFiles
 {
     public static readonly string Mod = Path.GetDirectoryName(typeof(Advisor).Assembly.Location)!;
     public static string Cache { get; private set; } = "";
-    static readonly Lazy<Task<string>> Runtime = new(() => Task.Run(Extract));
-    public static Task<string> Ready => Runtime.Value;
-
-    public static void Initialize()
-    {
-        Cache = Path.Combine(OS.GetUserDataDir(), "SpireCoach");
+    static readonly object Gate = new();
+    static Task<string>? extraction;
+    internal static string? Active => extraction is { IsCompletedSuccessfully:true } t ? t.Result : null;
+    internal static string Local => Path.Combine(System.Environment.GetFolderPath(System.Environment.SpecialFolder.LocalApplicationData),"SpireCoach","runtime");
+    public static Task<string> Ready {
+        get {
+            lock(Gate) {
+                if (extraction == null || extraction.IsFaulted || extraction.IsCanceled ||
+                    extraction.IsCompletedSuccessfully && !Complete(extraction.Result))
+                    extraction = Task.Run(Extract);
+                return extraction;
+            }
+        }
     }
+
+    public static void Initialize() => Cache = Path.Combine(OS.GetUserDataDir(),"SpireCoach");
+
+    static string Executable(string dir) => OperatingSystem.IsMacOS()
+        ? Path.Combine(dir,"python","bin","python3.12") : Path.Combine(dir,"python","python.exe");
+
+    static bool Complete(string dir) => File.Exists(Executable(dir)) && (!OperatingSystem.IsWindows() ||
+        File.Exists(Path.Combine(dir,"python","python312.dll")) &&
+        File.Exists(Path.Combine(dir,"python","Lib","site-packages","torch","lib","torch_cpu.dll")));
 
     static string Extract()
     {
         bool mac = OperatingSystem.IsMacOSVersionAtLeast(12) && RuntimeInformation.ProcessArchitecture == Architecture.Arm64;
         if (!mac && !(OperatingSystem.IsWindows() && RuntimeInformation.ProcessArchitecture == Architecture.X64))
             throw new PlatformNotSupportedException("Requires Windows x64 or native Apple silicon on macOS 12+.");
-        string archive = mac ? "runtime-osx-arm64" : "runtime";
-        string digest = File.ReadAllText(Path.Combine(Mod,archive+".sha256")).Trim();
-        if (digest.Length != 64 || !digest.All(Uri.IsHexDigit)) throw new InvalidDataException("Invalid runtime digest");
-        Directory.CreateDirectory(Cache);
-        string target = Path.Combine(Cache, digest);
-        if (Directory.Exists(target)) return target;
-        // One staging directory per package, even if a game process is interrupted.
-        using var installLock = new System.Threading.Mutex(false, "AlphaDefectAdvisor.Runtime." + digest);
-        try { installLock.WaitOne(); }
-        catch (AbandonedMutexException) { /* The previous extractor exited. We own the lock. */ }
-        string tmp = target + ".partial";
+        string archive = Path.Combine(Mod,mac ? "runtime-osx-arm64" : "runtime");
+        string digest = File.ReadAllText(archive+".sha256").Trim();
+        if (digest.Length!=64 || !digest.All(Uri.IsHexDigit)) throw new InvalidDataException("Invalid runtime digest");
+        try { return Resolve(Cache,Local,archive,digest); }
+        catch (CachesFailed ex) {
+            // Resolve has released its named mutex before waiting for the user.
+            if (!CacheConsent.Request(ex.DeniedRoots,Ui.Chinese)) throw;
+            return Resolve(Cache,Local,archive,digest);
+        }
+    }
+
+    sealed class CachesFailed(string primary,Exception first,string fallback,Exception second)
+        : IOException("Both runtime caches failed. "+first.Message,second)
+    {
+        internal IEnumerable<string> DeniedRoots {
+            get {
+                if (CacheConsent.Denied(first)) yield return primary;
+                if (CacheConsent.Denied(InnerException!)) yield return fallback;
+            }
+        }
+    }
+
+    internal static string Resolve(string primary,string fallback,string archive,string digest)
+    {
+        using var mutex=new System.Threading.Mutex(false,"AlphaDefectAdvisor.Runtime."+digest);
+        try { if(!mutex.WaitOne(TimeSpan.FromSeconds(90))) throw new TimeoutException("Runtime extraction lock timeout"); }
+        catch(AbandonedMutexException) { }
         try {
-            if (Directory.Exists(target)) return target;
-            if (Directory.Exists(tmp)) Directory.Delete(tmp, recursive: true);
-            using var stream = File.OpenRead(Path.Combine(Mod,archive+".pack"));
-            if (!Convert.ToHexString(SHA256.HashData(stream)).Equals(digest,StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException("Runtime integrity check failed. Verify the Workshop download.");
-            stream.Position = 0;
-            using var zip = new ZipArchive(stream, ZipArchiveMode.Read);
-            long bytes = zip.Entries.Sum(entry => entry.Length);
-            using var cacheDirectory = DirAccess.Open(Cache);
-            ulong available = cacheDirectory?.GetSpaceLeft() ?? 0;
-            const ulong saveHeadroom = 64UL * 1024 * 1024;
-            if (cacheDirectory != null && available < (ulong)bytes + saveHeadroom)
-                throw new IOException("Insufficient free space for the AI runtime and game saves.");
-            try {
-                zip.ExtractToDirectory(tmp);
-                try { Directory.Move(tmp,target); }
-                catch (IOException) when (Directory.Exists(target)) { }
-            } finally { if (Directory.Exists(tmp)) Directory.Delete(tmp, recursive: true); }
-        } finally { installLock.ReleaseMutex(); }
-        return target;
+            foreach(string root in new[]{primary,fallback})
+                foreach(string name in new[]{digest,digest+".repair"})
+                    if(Complete(Path.Combine(root,name))) return Path.Combine(root,name);
+            // Verify the same open file once, even if the first cache is unwritable.
+            using var stream=File.OpenRead(archive+".pack");
+            RuntimeArchive.Verify(stream,digest);
+            try { return Install(primary,stream,digest); }
+            catch(Exception ex) when(ex is IOException or UnauthorizedAccessException) {
+                Console.Error.WriteLine("[Advisor] Primary runtime cache failed: "+ex.Message);
+                try { return Install(fallback,stream,digest); }
+                catch(Exception second) { throw new CachesFailed(primary,ex,fallback,second); }
+            }
+        } finally { mutex.ReleaseMutex(); }
+    }
+
+    static string Install(string root,Stream stream,string digest)
+    {
+        Directory.CreateDirectory(root);
+        string target=Path.Combine(root,digest);
+        if(Complete(target)) return target;
+        if(Directory.Exists(target)||File.Exists(target)) target+=".repair";
+        if(Complete(target)) return target;
+        // Never touch another process's staging directory, including legacy digest.partial.
+        string tmp=Path.Combine(root,"unpack-"+Guid.NewGuid().ToString("N"));
+        try {
+            RuntimeArchive.Extract(stream,tmp);
+            if(!Complete(tmp)) throw new InvalidDataException("Incomplete runtime after extraction");
+            if(Directory.Exists(target)) Directory.Move(target,target+".incomplete-"+Guid.NewGuid().ToString("N"));
+            Directory.Move(tmp,target);
+            return target;
+        } finally {
+            // Only this invocation's GUID directory may be cleaned up. Preserve the original exception.
+            try { if(Directory.Exists(tmp)) Directory.Delete(tmp,true); } catch(Exception ex) { Console.Error.WriteLine(ex.Message); }
+        }
     }
 
     public static string PythonExecutable(string runtime)
     {
-        if (!OperatingSystem.IsMacOS()) return Path.Combine(runtime,"python","python.exe");
-        string path = Path.Combine(runtime,"python","bin","python3.12");
-        var mode = File.GetUnixFileMode(path);
-        if ((mode & UnixFileMode.UserExecute) == 0) File.SetUnixFileMode(path, mode | UnixFileMode.UserExecute);
+        string path=Executable(runtime);
+        if(OperatingSystem.IsMacOS()){
+            var mode=File.GetUnixFileMode(path);
+            if((mode&UnixFileMode.UserExecute)==0) File.SetUnixFileMode(path,mode|UnixFileMode.UserExecute);
+        }
         return path;
     }
 }

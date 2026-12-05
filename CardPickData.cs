@@ -44,6 +44,7 @@ internal sealed record PickCharacter(string Id, string Source, string ModelVersi
     int Games, int Wins, int Rewards, PickFloor[] Floors, string[]? NormalPoolIds)
 {
     internal PickTotals AllFloors { get; set; } = null!;
+    internal Dictionary<int, PickTotals> ByAct { get; set; } = null!;
 }
 internal sealed record CardPickData(int Schema, string GameVersion, int Ascension, PickCharacter[] Characters)
 {
@@ -78,6 +79,8 @@ internal sealed record CardPickData(int Schema, string GameVersion, int Ascensio
                 f.Cards.Any(c => c.Offered < 0 || c.Picked < 0 || c.Picked > c.Offered)))
                 throw new InvalidDataException("Invalid card statistics for " + character.Id);
             character.AllFloors = PickTotals.From(character.Floors);
+            character.ByAct = character.Floors.GroupBy(f => f.Act)
+                .ToDictionary(group => group.Key, group => PickTotals.From(group));
         }
         return data;
     }

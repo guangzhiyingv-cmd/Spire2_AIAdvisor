@@ -76,17 +76,22 @@ internal sealed class SaveMonitor
     // still check the map position and reset on RunState changes.
     static readonly FieldInfo? StartTime = typeof(RunManager).GetField("_startTime",
         BindingFlags.Instance | BindingFlags.NonPublic);
+    internal static long RunStart() => StartTime?.GetValue(RunManager.Instance) is long value ? value : 0;
     RunState? run;
     long start;
     SaveProgress progress = new();
     Task<(SaveNode? Node, string Status)>? read;
     ulong entered, nextRead;
     bool reportedError;
+    public string? Detail { get; private set; }
+    string? path;
+    string status="";
 
     public void Reset()
     {
         if (run == null) return;
         run = null;
+        path=null; Detail=null;
         progress = new();
         read = null;
         reportedError = false;
@@ -103,9 +108,13 @@ internal sealed class SaveMonitor
             }
             if (!ReferenceEquals(run, state)) {
                 Reset();
-                start = StartTime?.GetValue(manager) is long value ? value : 0;
+                start = RunStart();
                 run = state;
             }
+            path??=CheckpointRepair.RunPath(mode==NetGameType.Host);
+            Detail=CheckpointRepair.Warning(path);
+            if(Detail!=null) return true;
+            if(progress.Warning) Detail=Ui.T($"未确认进度，接管已停止。当前第 {state.CurrentActIndex+1} 幕，{status}。暂勿读档。检查日志中的 Failed to save run、磁盘空间、云同步和其他存档模组。",$"Save unconfirmed. Autopilot stopped. {status}. Avoid reloading. Check save errors, disk, sync and other mods.");
             var route = state.VisitedMapCoords;
             if (route.Count == 0) return progress.Warning;
             var last = route[route.Count - 1];
@@ -120,13 +129,14 @@ internal sealed class SaveMonitor
             if (saves.CurrentRunSaveTask is { IsCompleted: false } && now - entered < 5000)
                 return progress.Warning;
             if (read == null) {
-                string name = mode == NetGameType.Host ? "current_run_mp.save" : "current_run.save";
-                string path = ProjectSettings.GlobalizePath(saves.GetProfileScopedPath("saves/" + name).Replace('\\', '/'));
-                read = Task.Run(() => SaveNode.Read(path));
+                var localPath=path;
+                read = Task.Run(() => SaveNode.Read(localPath));
             } else if (read.IsCompleted) {
                 var result = read.GetAwaiter().GetResult();
                 read = null;
                 var saved = result.Node;
+                status=saved is {} node ? Ui.T($"磁盘记录为第 {node.Act+1} 幕第 {node.Count} 个节点，当前为第 {current.Count} 个节点",result.Status)
+                    : Ui.T("读取结果 "+result.Status,result.Status);
                 if (start == 0 && saved is { } pos) saved = pos with { Start = 0 };
                 bool warned = progress.Warning;
                 progress.Check(saved, now - entered >= 1500);

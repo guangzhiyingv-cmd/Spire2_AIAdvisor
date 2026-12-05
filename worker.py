@@ -82,6 +82,7 @@ def main():
     torch.set_num_interop_threads(1)
     print(f"CPU · PyTorch {torch.__version__} · FP32", file=sys.stderr, flush=True)
     active, net = None, None
+    recent = {}
     for line in sys.stdin:
         try:
             with redirect_stdout(sys.stderr):
@@ -107,6 +108,7 @@ def main():
                 if operation == "infer" and active != key:
                     raise ValueError("Requested model is not loaded")
                 if active != key:
+                    recent.clear()
                     # A failed switch must never leave a model marked ready.
                     active, net = None, None
                     start = perf_counter()
@@ -124,8 +126,20 @@ def main():
                     if measure:
                         start = perf_counter()
                     frame = base64.b64decode(req["frame"], validate=True)
-                    p = net.predict(frame) if family == "spirenet" else predict(net, character, frame, configured_threads)
-                    result = {"p": p, "threads": torch.get_num_threads()}
+                    if family == "spirenet":
+                        # The policy clears per-frame rules. Only identical bytes are reusable.
+                        # Bypass the cache in benchmarks so timing measures actual inference.
+                        if not measure and frame in recent:
+                            p, win = recent[frame]
+                        else:
+                            p, win = net.evaluate(frame)
+                            if not measure:
+                                recent[frame] = (p, win)
+                                if len(recent) > 12:
+                                    del recent[next(iter(recent))]
+                    else:
+                        p, win = predict(net, character, frame, configured_threads), None
+                    result = {"p": p, "win": win, "threads": torch.get_num_threads()}
                     if measure:
                         result.update(inferMs=(perf_counter()-start)*1000, loadMs=load_ms)
         except Exception as exc:

@@ -31,6 +31,8 @@ internal sealed record ModelDiagnostic(string Stage, string Problem, string Reme
         bool Has(params string[] hints) => hints.Any(h => evidence.Contains(h, StringComparison.OrdinalIgnoreCase));
         int code = cause is Win32Exception win ? win.NativeErrorCode :
             (uint)cause.HResult >> 16 == 0x8007 ? cause.HResult & 65535 : 0;
+        bool cancelled = error.ToString().Contains("cache-consent-cancelled", StringComparison.Ordinal);
+        bool repairFailed = error.ToString().Contains("cache-repair-failed", StringComparison.Ordinal);
         bool legacy = family == "alphadefect";
         string reinstall = T("退出游戏，用对应游戏版本的完整安装包重装模组。工坊用户请检查下载是否完整。",
             "Exit the game and reinstall the complete package for your game version, or verify the Workshop download.");
@@ -43,15 +45,40 @@ internal sealed record ModelDiagnostic(string Stage, string Problem, string Reme
 
         (string, string) Diagnose()
         {
+            if (code is 39 or 112 || Has("insufficient free space", "no space left", "disk full", "空间不足"))
+                return (T("磁盘空间不足", "Not enough disk space"),
+                    T("在用户数据所在磁盘腾出空间，再重启游戏以重新解压。", "Free space on the user data drive and restart the game."));
+            if (cancelled) return (T("已取消缓存修复","Cache repair cancelled"),
+                T("本次启动不再弹窗。重启游戏后可重新授权。","Restart the game to request access again."));
+            if (repairFailed) return (T("缓存自动修复未成功","Cache repair failed"),
+                T("请检查安全软件的拦截记录，或运行安装器修复缓存。","Check security software or repair the cache with the installer."));
+            bool permission = cause is UnauthorizedAccessException || code == 5 ||
+                Has("UnauthorizedAccessException", "PermissionError", "permission denied", "access is denied", "拒绝访问");
+            bool bothCaches = Has("profile-cache FAILED") && Has("local-cache FAILED");
+            if (bothCaches || (permission && (stage == "runtime" || Has(".partial")))) {
+                if (OperatingSystem.IsMacOS())
+                    return (T("模型缓存无法写入","Model cache unavailable"),
+                        T("在访达的「显示简介 → 共享与权限」中为游戏账户选择「读与写」。","Allow Read & Write in Finder → Get Info → Sharing & Permissions."));
+                return (bothCaches ? T("主缓存和备用缓存均无法使用","Both model caches are unavailable")
+                                   : T("模型缓存无法写入","Cannot write the model cache"),
+                    T("自动修复未完成。请检查磁盘空间和安全软件的拦截记录，或使用安装器修复后重试。",
+                      "Automatic repair could not finish. Check free space and security software, or run the installer to repair the cache."));
+            }
+            if (Has("runtime-pack FAILED"))
+                return (T("运行包缺失、损坏或不可读","Runtime pack missing, damaged or unreadable"),reinstall);
+            if (Has("checkpoint FAILED"))
+                return (T("当前角色权重或校验清单异常","Checkpoint or manifest failed verification"),weights);
+            if (Has("worker.py FAILED"))
+                return (T("模型启动脚本不可读","Worker script unreadable"),reinstall);
+            if (stage!="runtime" && Has("VC-x64 FAILED") && Has("python/numpy/torch FAILED","DLL load failed","WinError 126","WinError 1114","vcruntime140","msvcp140"))
+                return (T("模型依赖加载失败，VC++ x64 缺失或偏旧","Dependency load failed, VC++ x64 missing or old"),
+                    T("重新运行新版安装器，按提示更新微软 VC++ x64。若仍失败，复制自检结果查看缺失的 DLL。","Run the updated installer to upgrade VC++ x64. Copy the checks if the failure persists."));
             if (cause is PlatformNotSupportedException)
                 return (T("当前系统或处理器不受支持", "Unsupported system or CPU"),
                     T("请使用 Windows x64 或 macOS 12 及以上的 Apple 芯片原生版。",
                         "Use Windows x64 or native Apple silicon on macOS 12 or newer."));
-            if (code is 39 or 112 || Has("insufficient free space", "no space left", "disk full", "空间不足"))
-                return (T("磁盘空间不足", "Not enough disk space"),
-                    T("在用户数据所在磁盘腾出空间，再重启游戏以重新解压。", "Free space on the user data drive and restart the game."));
-            if (cause is UnauthorizedAccessException || code == 5 || Has("PermissionError", "permission denied", "access is denied", "拒绝访问"))
-                return (T("系统拒绝了文件访问或进程启动", "Access denied"),
+            if (permission)
+                return (T("请检查模组读取、缓存修改和程序运行权限", "Check mod read, cache modify and program execute permissions"),
                     T("检查当前账户能否读取模组、读写 SpireCoach 缓存并运行其中的 Python。查看系统安全软件的拦截记录后重启游戏。",
                         "Check mod read access, SpireCoach cache write and Python execute permissions, and security software history. Restart the game."));
             if (Has("msvcp140", "vcruntime140", "Visual C++ Redistributable is not installed"))
@@ -94,6 +121,19 @@ internal sealed record ModelDiagnostic(string Stage, string Problem, string Reme
         var (problem, remedy) = Diagnose();
         string report = $"AlphaDefectAdvisor {mod} · STS2 {game}\n{RuntimeInformation.OSDescription} · {RuntimeInformation.ProcessArchitecture}\n" +
             $"{role} · {family} · {step}\n{problem}\n{remedy}\n{error}\n{detail}";
+        if(detail.Contains("[Local checks]")){
+            string checks=detail[(detail.IndexOf("[Local checks]",StringComparison.Ordinal))..];
+            string summary=string.Join(" · ",new[]{"profile-cache","local-cache","runtime-pack","checkpoint","VC-x64","python/numpy/torch"}
+                .Where(k=>checks.Contains(k+" OK")||checks.Contains(k+" FAILED"))
+                .Select(k=>k.Replace("profile-cache",T("主缓存","Cache")).Replace("local-cache",T("备用缓存","Fallback")).Replace("runtime-pack",T("运行包","Pack")).Replace("checkpoint",T("权重","Weights")).Replace("python/numpy/torch","Python")+
+                    (checks.Contains(k+" FAILED")?T("异常"," failed"):T("正常"," OK"))));
+            if(checks.Contains("VC-x64 FAILED") && checks.Contains("python/numpy/torch OK"))
+                summary=summary.Replace("VC-x64异常","VC 版本待核对，推理库可加载").Replace("VC-x64 failed","VC version needs checking, imports passed");
+            remedy+="\n"+T("本机自检  ","Local checks  ")+summary;
+            string reason=Redact(cause.Message.Split((char)10)[0]).Trim();
+            if(reason.Length>140)reason=reason[..140]+"…";
+            if (!cancelled && !repairFailed && !Has("profile-cache FAILED","local-cache FAILED")) remedy+="\n"+T("原始错误  ","Error  ")+reason;
+        }
         return new(step, problem, remedy, Redact(report.TrimEnd()));
     }
 

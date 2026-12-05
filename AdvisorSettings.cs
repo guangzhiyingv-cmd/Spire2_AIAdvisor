@@ -7,7 +7,7 @@ namespace AlphaDefectAdvisor;
 
 internal sealed record InferenceOptions(int Threads, string Family, string Model)
 {
-    public string DisplayName => Family == "spirenet" ? "SpireNet v2.1" : "AlphaDefect";
+    public string DisplayName => Family == "spirenet" ? "SpireNet v2.2" : "AlphaDefect";
 }
 internal static class Ui
 {
@@ -20,6 +20,9 @@ internal sealed partial class AdvisorSettings : SimpleModConfig
     static int transparency = 20;
     internal static event Action<int>? TransparencyChanged;
     public static bool EnableAnalysis { get; set; } = true;
+    public static bool EnableReview { get; set; } = true;
+    public static bool AutoCombatGold { get; set; } = true;
+    public static bool AutoCombatRelics { get; set; } = true;
     static int combatHotkey = CombatBinding.DefaultKey;
     [ConfigHideInUI] public static int CombatHotkey {
         get => combatHotkey;
@@ -77,7 +80,7 @@ internal sealed partial class AdvisorSettings : SimpleModConfig
                 child.QueueFree();
             }
             var results = Performance.Results;
-            string model = results.Count>0 || Performance.Running ? Performance.ModelName : SelectedFamily("IRONCLAD") == "alphadefect" ? "AlphaDefect" : "SpireNet v2.1";
+            string model = results.Count>0 || Performance.Running ? Performance.ModelName : SelectedFamily("IRONCLAD") == "alphadefect" ? "AlphaDefect" : "SpireNet v2.2";
             caption.Text = Performance.Status.Length>0 ? Performance.Status :
                 Ui.T("铁甲战士模型　","Ironclad model   ") + model + "    CPU";
             int stripe = 0;

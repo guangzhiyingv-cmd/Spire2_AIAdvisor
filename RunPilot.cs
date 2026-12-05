@@ -50,6 +50,7 @@ internal sealed class RunPilot
     Task? purchase;
     public void SetActive(bool active)
     {
+        if(Active!=active) CheckpointRepair.TrackFullRun(active);
         Active = active;
         selectionPrompt = null;
         if (active) lastAction = Time.GetTicksMsec();
@@ -109,8 +110,6 @@ internal sealed class RunPilot
 
     public void Record() => lastAction = Time.GetTicksMsec();
     static bool Enabled(NClickableControl? b) => b != null && b.IsVisibleInTree() && b.IsEnabled && !b.IsQueuedForDeletion();
-    static IEnumerable<T> Visible<T>(Node root) where T : Control =>
-        root.FindChildren("*","",true,false).OfType<T>().Where(n => n.IsVisibleInTree() && !n.IsQueuedForDeletion());
     bool Submit(object target, Action action, bool repeat = false)
     {
         if (!repeat && ReferenceEquals(target, lastTarget)) return false;
@@ -129,7 +128,7 @@ internal sealed class RunPilot
         var screen = ActiveScreenContext.Instance.GetCurrentScreen();
         if (HasModal) {
             if (NModalContainer.Instance!.OpenModal is NFtue tutorial)
-                Click(Visible<NFtueConfirmButton>(tutorial).FirstOrDefault(Enabled));
+                Click(Screens.Visible<NFtueConfirmButton>(tutorial).FirstOrDefault(Enabled));
             return true;
         }
         switch (screen) {
@@ -146,9 +145,9 @@ internal sealed class RunPilot
                 Click(bundle._previewConfirmButton); return true;
             case NTreasureRoom treasure when Enabled(treasure._chestButton):
                 Click(treasure._chestButton); return true;
-            case NEventRoom ev when !Visible<NEventOptionButton>(ev).Any(b=>Enabled(b) && !b.Option.IsLocked):
+            case NEventRoom ev when !Screens.Visible<NEventOptionButton>(ev).Any(b=>Enabled(b) && !b.Option.IsLocked):
                 if (Click(ev.Layout?.GetNodeOrNull<NButton>("%DialogueHitbox"),true)) return true;
-                return Click(Visible<NProceedButton>(ev).FirstOrDefault(Enabled));
+                return Click(Screens.Visible<NProceedButton>(ev).FirstOrDefault(Enabled));
         }
         return false;
     }
@@ -182,26 +181,26 @@ internal sealed class RunPilot
                     Submit(node,()=>map.OnMapPointSelectedLocally(node));
                 break;
             case ActionKind.EventOption:
-                Click(Visible<NEventOptionButton>(root).FirstOrDefault(b=>ReferenceEquals(b.Option,c.A))); break;
+                Click(Screens.Visible<NEventOptionButton>(root).FirstOrDefault(b=>ReferenceEquals(b.Option,c.A))); break;
             case ActionKind.RestOption:
-                Click(Visible<NRestSiteButton>(root).FirstOrDefault(b=>ReferenceEquals(b.Option,c.A))); break;
+                Click(Screens.Visible<NRestSiteButton>(root).FirstOrDefault(b=>ReferenceEquals(b.Option,c.A))); break;
             case ActionKind.TakeReward:
-                Click(Visible<NRewardButton>(root).FirstOrDefault(b=>ReferenceEquals(b.Reward,c.A))); break;
+                Click(Screens.Visible<NRewardButton>(root).FirstOrDefault(b=>ReferenceEquals(b.Reward,c.A))); break;
             case ActionKind.PickCardReward when c.A is CardModel card:
-                var holder=Visible<NCardHolder>(root).FirstOrDefault(h=>ReferenceEquals(h.CardModel,card) && Enabled(h.Hitbox));
+                var holder=Screens.Visible<NCardHolder>(root).FirstOrDefault(h=>ReferenceEquals(h.CardModel,card) && Enabled(h.Hitbox));
                 if (holder!=null) Submit(holder,()=>holder.EmitSignal(NCardHolder.SignalName.Pressed,holder));
                 break;
             case ActionKind.CardRewardAlt when screen is NCardRewardSelectionScreen reward:
                 int alt=reward._extraOptions.ToList().FindIndex(a=>Vocab.Alt(a.OptionId)==c.Key);
                 if (alt < 0) break;
-                Click(Visible<NCardRewardAlternativeButton>(reward).ElementAtOrDefault(alt));
+                Click(Screens.Visible<NCardRewardAlternativeButton>(reward).ElementAtOrDefault(alt));
                 break;
             case ActionKind.PickBundle:
-                Click(Visible<NCardBundle>(root).FirstOrDefault(b=>ReferenceEquals(b.Bundle.FirstOrDefault(),c.A))?.Hitbox); break;
+                Click(Screens.Visible<NCardBundle>(root).FirstOrDefault(b=>ReferenceEquals(b.Bundle.FirstOrDefault(),c.A))?.Hitbox); break;
             case ActionKind.PickRelic:
                 if (screen is NChooseARelicSelection)
-                    Click(Visible<NRelicBasicHolder>(root).FirstOrDefault(h=>ReferenceEquals(h.Relic.Model,c.A)));
-                else Click(Visible<NTreasureRoomRelicHolder>(root).FirstOrDefault(h=>ReferenceEquals(h.Relic.Model,c.A)));
+                    Click(Screens.Visible<NRelicBasicHolder>(root).FirstOrDefault(h=>ReferenceEquals(h.Relic.Model,c.A)));
+                else Click(Screens.Visible<NTreasureRoomRelicHolder>(root).FirstOrDefault(h=>ReferenceEquals(h.Relic.Model,c.A)));
                 break;
             case ActionKind.Leave when screen is NMerchantInventory inventory:
                 if (purchase==null && Enabled(inventory._backButton)) {
@@ -215,18 +214,18 @@ internal sealed class RunPilot
                 if (slot!=null && Enabled(slot.Hitbox)) Submit(c.A!,()=>purchase=slot.OnSelected());
                 break;
             case ActionKind.Leave when screen is NChooseABundleSelectionScreen:
-                Click(Visible<NChoiceSelectionSkipButton>(root).FirstOrDefault(Enabled)); break;
+                Click(Screens.Visible<NChoiceSelectionSkipButton>(root).FirstOrDefault(Enabled)); break;
             case ActionKind.SkipRelic when screen is NChooseARelicSelection relic:
                 Click(relic._skipButton); break;
             case ActionKind.Leave or ActionKind.SkipRelic:
-                Click(Visible<NProceedButton>(root).FirstOrDefault(Enabled)); break;
+                Click(Screens.Visible<NProceedButton>(root).FirstOrDefault(Enabled)); break;
             case ActionKind.OpenChest when screen is NTreasureRoom treasure:
                 Click(treasure._chestButton); break;
             case ActionKind.MinigameCell when screen is NCrystalSphereScreen sphere && decision.Sphere is {} board:
                 bool big=c.F2!=0;
                 if ((board.CrystalSphereTool==CrystalSphereMinigame.CrystalSphereToolType.Big)!=big)
                     Click(big?sphere._bigDivinationButton:sphere._smallDivinationButton);
-                else Click(Visible<NCrystalSphereCell>(sphere).FirstOrDefault(cell=>cell.Entity.X==(int)c.F0 &&
+                else Click(Screens.Visible<NCrystalSphereCell>(sphere).FirstOrDefault(cell=>cell.Entity.X==(int)c.F0 &&
                     cell.Entity.Y==(int)c.F1 && cell.Entity.IsHidden));
                 break;
         }

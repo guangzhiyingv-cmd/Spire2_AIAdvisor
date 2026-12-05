@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net/http"
 	"os"
 	"os/exec"
 	"os/user"
@@ -17,6 +18,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const advisor = "AlphaDefectAdvisor"
@@ -245,6 +247,14 @@ func findBase(mods string, libs []string, min string) ([]dependency, error) {
 // Keep user-added files when replacing a known mod. Work outside mods so the
 // game's recursive manifest discovery never sees an old or half-copied mod.
 func copyFile(src, dst string) (string, error) {
+	return writeVerifiedCopy(src, dst, func(out io.Writer, in io.Reader) error {
+		_, err := io.Copy(out, in)
+		return err
+	})
+}
+
+// Both plain files and byte-grouped checkpoints are hashed as installed.
+func writeVerifiedCopy(src, dst string, copyData func(io.Writer, io.Reader) error) (string, error) {
 	in, err := os.Open(src)
 	if err != nil {
 		return "", err
@@ -258,7 +268,7 @@ func copyFile(src, dst string) (string, error) {
 		return "", err
 	}
 	hash := sha256.New()
-	_, err = io.Copy(io.MultiWriter(out, hash), in)
+	err = copyData(io.MultiWriter(out, hash), in)
 	closeErr := out.Close()
 	if err != nil {
 		return "", err
@@ -266,17 +276,61 @@ func copyFile(src, dst string) (string, error) {
 	return fmt.Sprintf("%x", hash.Sum(nil)), closeErr
 }
 
-var retiredWeights = map[string][]string{
-	"models/fool_ema_v24181.pt":          {"6ea4fdc5fbb49cb61558f45269a3b2194b54b9dce5969662bc64745a0e99241d", "03ee53364388993203b6ce6764ef957df804a2b53820cd6a8098aee0cad66234"},
-	"models/ironclad_ema_v24782.pt":      {"78ba58312335b1a49823fdaf6aa263ee46f9dae46b5d4753bc609eb671588f20", "435f2049da297e10aa156f6021079559e24c5ed9c48aae754a448c4fa1f8452f"},
-	"models/necrobinder_raw_v25875.pt":   {"587be7c75b4b19ecc2c8694894e12dc122d5db0da0a0738f94a07749a9d8d674", "af1e07aa05dfff0ec296b444094948b514de64f82f356aaa3d7a8daa1cebaebc"},
-	"models/regent_student_e8.pt":        {"744256ed7049691f0e25c61d58f892d244cecc92ad34ec864c81dd21776c478d", "95af3683613cc7c1d151ab5a91e635f578e33d52a43ad66bd2b81e5636b0b408"},
-	"models/silent_ema_v26428.pt":        {"800b8cc293d834661c890deb72fc7940ed85766e767e58a84cdd5495b6d85d82", "8b0eb274723ee932b02c12f6a71021021bf2108b3eb6af1c7e3f534cb64916f2"},
-	"models/student_e_v165018.pt":        {"f51545673c578e0d2970a3cf1fd5cb47fd894bc4bbbdcfe962c2b472828ac44e", "6a6a6681629b3f1195630d7da069f465927c63e4abac4fe35bca75350e7b5479"},
-	"spirenet/models/defect-19m-ema.pt":  {"8397ef85d7c9ef1bd469f3c98471b67d5dea43c7afbc408943d4ae5d13dad277"},
-	"spirenet/models/fool-19m-ema.pt":    {"98fb3339937a53371a374d9a961b4dd58ec5e1c15e518d38d9bb44929d4bcfe7"},
-	"spirenet/models/ironclad-4m-ema.pt": {"843acad778268cac5f5c5afe5c0c412d9ae7fd4c30ac6397b58d4082a114fc17"},
-	"spirenet/models/silent-19m-ema.pt":  {"caba22ade6d20ec966436d5492ed3d6ebca47a9d70695536f3084df2e0bb5159"},
+func installFile(src, dst string) (string, error) {
+	if strings.HasSuffix(src, ".pt") && !regular(src) && regular(src+".planes") {
+		return writeVerifiedCopy(src+".planes", dst, restorePlanes)
+	}
+	return copyFile(src, dst)
+}
+
+// Reverse the installer-only grouping, including a final partial block.
+func restorePlanes(out io.Writer, in io.Reader) error {
+	buf, raw := make([]byte, 1<<20), make([]byte, 1<<20)
+	for {
+		n, err := io.ReadFull(in, buf)
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil && err != io.ErrUnexpectedEOF {
+			return err
+		}
+		j := 0
+		for lane := 0; lane < 4; lane++ {
+			for i := lane; i < n; i += 4 {
+				raw[i] = buf[j]
+				j++
+			}
+		}
+		if _, err := out.Write(raw[:n]); err != nil {
+			return err
+		}
+		if err == io.ErrUnexpectedEOF {
+			return nil
+		}
+	}
+}
+
+// Only exact, previously shipped files may be left behind during migration.
+// A custom checkpoint at the same path must survive the upgrade.
+var retiredFiles = map[string][]string{
+	"spirenet/catalog_features.npz":                 {"a1dda63b90bbb7af4865f024142a1a6aeba5581313f99cffecf0f88f7d24d777"},
+	"spirenet/models/DEFECT-S48-v31332-ema.pt":      {"2d01ed05a3e529097b34e0dc906e9ce9b97beb3f5f1f783fbfcf468b24be774f"},
+	"spirenet/models/FOOL-S44f-v186154-ema.pt":      {"c699cea2f6c8295ec1e2ce4eda685dfe451401ed8de6cf99e8e34c941f04a380"},
+	"spirenet/models/IRONCLAD-S49-v41954-ema.pt":    {"7834cb9f99c75aaee9eb7b919f4fcf1b2ed443b529907e9d014df23ee33fc686"},
+	"spirenet/models/NECROBINDER-S50-v43692-ema.pt": {"6bc382f55902d4c4441d21909ce89d819ee787d1d82b4f337d38f704f41ab0f1"},
+	"spirenet/models/REGENT-S58-v8515-ema.pt":       {"9df4b0e869a022458eb61ce163fbf0227a0f36a7cff7135e5fb6c4188a4841f2"},
+	"spirenet/models/SILENT-S35v3-v133333-ema.pt":   {"b3b7951fce2e4c98fad5dbe3165e62cd116ed1bb883838f62853fc3ed594c3dc"},
+	"spirenet/spire/_native.cp312-win_amd64.pyd":    {"90250b409f801802dde937744892410f22f51f210f66b2dbdf863afe421c100a"},
+	"models/fool_ema_v24181.pt":                     {"6ea4fdc5fbb49cb61558f45269a3b2194b54b9dce5969662bc64745a0e99241d", "03ee53364388993203b6ce6764ef957df804a2b53820cd6a8098aee0cad66234"},
+	"models/ironclad_ema_v24782.pt":                 {"78ba58312335b1a49823fdaf6aa263ee46f9dae46b5d4753bc609eb671588f20", "435f2049da297e10aa156f6021079559e24c5ed9c48aae754a448c4fa1f8452f"},
+	"models/necrobinder_raw_v25875.pt":              {"587be7c75b4b19ecc2c8694894e12dc122d5db0da0a0738f94a07749a9d8d674", "af1e07aa05dfff0ec296b444094948b514de64f82f356aaa3d7a8daa1cebaebc"},
+	"models/regent_student_e8.pt":                   {"744256ed7049691f0e25c61d58f892d244cecc92ad34ec864c81dd21776c478d", "95af3683613cc7c1d151ab5a91e635f578e33d52a43ad66bd2b81e5636b0b408"},
+	"models/silent_ema_v26428.pt":                   {"800b8cc293d834661c890deb72fc7940ed85766e767e58a84cdd5495b6d85d82", "8b0eb274723ee932b02c12f6a71021021bf2108b3eb6af1c7e3f534cb64916f2"},
+	"models/student_e_v165018.pt":                   {"f51545673c578e0d2970a3cf1fd5cb47fd894bc4bbbdcfe962c2b472828ac44e", "6a6a6681629b3f1195630d7da069f465927c63e4abac4fe35bca75350e7b5479"},
+	"spirenet/models/defect-19m-ema.pt":             {"8397ef85d7c9ef1bd469f3c98471b67d5dea43c7afbc408943d4ae5d13dad277"},
+	"spirenet/models/fool-19m-ema.pt":               {"98fb3339937a53371a374d9a961b4dd58ec5e1c15e518d38d9bb44929d4bcfe7"},
+	"spirenet/models/ironclad-4m-ema.pt":            {"843acad778268cac5f5c5afe5c0c412d9ae7fd4c30ac6397b58d4082a114fc17"},
+	"spirenet/models/silent-19m-ema.pt":             {"caba22ade6d20ec966436d5492ed3d6ebca47a9d70695536f3084df2e0bb5159"},
 }
 
 func updateMod(bin, resources, id string, owned files, install bool) error {
@@ -351,7 +405,7 @@ func updateMod(bin, resources, id string, owned files, install bool) error {
 				return fmt.Errorf("无法迁移特殊文件：%s", path)
 			}
 			if recognized && id == advisor {
-				if hashes := retiredWeights[filepath.ToSlash(rel)]; len(hashes) > 0 {
+				if hashes := retiredFiles[filepath.ToSlash(rel)]; len(hashes) > 0 {
 					file, err := os.Open(path)
 					if err != nil {
 						return err
@@ -383,7 +437,7 @@ func updateMod(bin, resources, id string, owned files, install bool) error {
 			if e != nil || !filepath.IsLocal(local) {
 				return errors.New("安装包文件路径无效")
 			}
-			have, e := copyFile(join(resources, id, local), join(stage, local))
+			have, e := installFile(join(resources, id, local), join(stage, local))
 			if e != nil {
 				return e
 			}
@@ -493,12 +547,16 @@ func prepareCache(cache string) error {
 	// such as the game save directory require the player's system settings.
 	real, resolveErr := filepath.EvalSymlinks(folder)
 	if resolveErr == nil && real == folder && (folder == cache || folder == join(cache, "models") || folder == join(cache, "models", "AlphaDefect")) {
-		fmt.Println("模型缓存拒绝访问：", folder)
-		if ask("允许为当前账户补齐此文件夹的读写权限？输入 1 允许，回车取消：") != "1" {
+		permission, settings := "修改", "属性 → 安全 → 编辑"
+		if runtime.GOOS == "darwin" {
+			permission, settings = "读与写", "显示简介 → 共享与权限"
+		}
+		fmt.Printf("请在「%s」中为运行游戏的账户授予「%s」权限。\n%s\n", settings, permission, folder)
+		if ask("是否自动为当前账户授予此权限？输入 1 授权，回车取消。") != "1" {
 			return err
 		}
 		if err := grantCacheAccess(folder); err != nil {
-			fmt.Println("自动调整权限失败：", err)
+			fmt.Printf("自动调整失败，请在「%s」中手动设置「%s」权限。%v\n", settings, permission, err)
 		}
 	}
 	return withFolderAccess(cache, probe)
@@ -552,6 +610,146 @@ func withFolderAccess(dir string, operation func() error) error {
 	}
 }
 
+const vcURL = "https://aka.ms/vc14/vc_redist.x64.exe"
+const vcBaseline = "14.52.37029.0"
+
+// Only query metadata in PowerShell. No downloaded script is evaluated.
+func inspectVC(file string) (string, error) {
+	script := `$ErrorActionPreference='Stop'
+    if ($env:ADVISOR_VC_FILE) {
+        $sig=Get-AuthenticodeSignature -LiteralPath $env:ADVISOR_VC_FILE
+        if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch '(^|, )CN=Microsoft Corporation(,|$)'){exit 3}
+        (Get-Item -LiteralPath $env:ADVISOR_VC_FILE).VersionInfo.ProductVersion
+    } else {
+        $r=Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64' -ErrorAction SilentlyContinue
+        if ($r.Installed -eq 1 -and (Test-Path "$env:SystemRoot\System32\vcruntime140.dll") -and (Test-Path "$env:SystemRoot\System32\msvcp140.dll")){$r.Version}else{'0.0.0.0'}
+    }`
+	cmd := exec.Command(join(os.Getenv("SystemRoot"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe"), "-NoProfile", "-NonInteractive", "-Command", script)
+	cmd.Env = append(os.Environ(), "ADVISOR_VC_FILE="+file, "PSModulePath="+join(os.Getenv("SystemRoot"), "System32", "WindowsPowerShell", "v1.0", "Modules"))
+	cmd.Stderr = os.Stderr
+	out, err := cmd.Output()
+	value := strings.TrimLeft(strings.TrimSpace(string(out)), "vV")
+	if err != nil || !regexp.MustCompile(`^[0-9]+(\.[0-9]+){2,3}$`).MatchString(value) {
+		return "", fmt.Errorf("无法验证微软签名或读取 VC++ x64 版本 (%v, %q)", err, value)
+	}
+	return value, nil
+}
+
+func downloadVC(path string) error {
+	client := http.Client{Timeout: 90 * time.Second}
+	res, err := client.Get(vcURL)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != 200 || res.Request.URL.Scheme != "https" {
+		return fmt.Errorf("微软下载失败 %s", res.Status)
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(f, io.LimitReader(res.Body, 64<<20))
+	closeErr := f.Close()
+	if err != nil {
+		return err
+	}
+	return closeErr
+}
+
+func vcAtLeast(a, b string) bool {
+	parse := func(s string) ([4]int, bool) {
+		var v [4]int
+		parts := strings.Split(strings.TrimLeft(s, "vV"), ".")
+		if len(parts) < 3 || len(parts) > 4 {
+			return v, false
+		}
+		for i, p := range parts {
+			n, err := strconv.Atoi(p)
+			if err != nil || n < 0 {
+				return v, false
+			}
+			v[i] = n
+		}
+		return v, true
+	}
+	x, ok := parse(a)
+	y, valid := parse(b)
+	if !ok || !valid {
+		return false
+	}
+	for i := range x {
+		if x[i] != y[i] {
+			return x[i] > y[i]
+		}
+	}
+	return true
+}
+
+func updateVC(inspect func(string) (string, error), download func(string) error, install func(string) (int, error)) error {
+	old, err := inspect("")
+	if err != nil {
+		return err
+	}
+	fmt.Println("正在核对微软 VC++ x64，本机版本", old)
+	dir, err := os.MkdirTemp("", "AdvisorVC-")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(dir)
+	file := join(dir, "vc_redist.x64.exe")
+	defer os.Remove(file)
+	if err = download(file); err != nil {
+		if vcAtLeast(old, vcBaseline) {
+			fmt.Println("未能联网核对最新版。本机已达到本包检查基线。")
+			return nil
+		}
+		return err
+	}
+	latest, err := inspect(file)
+	if err != nil {
+		return err
+	}
+	if !vcAtLeast(latest, vcBaseline) {
+		return errors.New("微软安装文件低于本包检查基线")
+	}
+	fmt.Println("微软签名版本", latest)
+	if vcAtLeast(old, latest) {
+		fmt.Println("无需更新运行库。")
+		return nil
+	}
+	fmt.Println("正在安装 VC++ x64。请确认 Windows 授权提示。不会自动重启。")
+	code, err := install(file)
+	if code == 3010 || code == 1641 {
+		fmt.Println("运行库要求重启，请保存工作后手动重启 Windows。")
+		return nil
+	}
+	current, readErr := inspect("")
+	if readErr == nil && vcAtLeast(current, latest) {
+		fmt.Println("已核实 VC++ x64", current)
+		return nil
+	}
+	return fmt.Errorf("运行库更新未通过复查，退出码 %d (%v)", code, err)
+}
+
+func ensureVC() error {
+	if runtime.GOOS != "windows" {
+		return nil
+	}
+	err := updateVC(inspectVC, downloadVC, func(file string) (int, error) {
+		cmd := exec.Command(file, "/install", "/passive", "/norestart")
+		err := cmd.Run()
+		if cmd.ProcessState == nil {
+			return -1, err
+		}
+		return cmd.ProcessState.ExitCode(), err
+	})
+	if err != nil {
+		return fmt.Errorf("VC++ x64 检查或安装失败，请从微软修复后重试 %s (%w)", vcURL, err)
+	}
+	return nil
+}
+
 func run() error {
 	exe, err := os.Executable()
 	if err != nil {
@@ -596,11 +794,18 @@ func run() error {
 		}
 		cache := join(config, "SlayTheSpire2", "SpireCoach")
 		fmt.Printf("安装需要读取随包模型、写入游戏模组目录 %s，并读写当前玩家的模型缓存 %s。\n", join(bin, "mods"), cache)
-		if ask("允许安装器访问这些文件夹？输入 1 允许，回车取消：") != "1" {
+		if ask("允许访问这些文件夹，并在 Windows 上从微软检查和按需更新 VC++ x64？输入 1 允许，回车取消：") != "1" {
 			return nil
 		}
+		if err := ensureVC(); err != nil {
+			return err
+		}
 		if err := prepareCache(cache); err != nil {
-			return fmt.Errorf("模型缓存访问检查失败：%w", err)
+			local, locErr := os.UserCacheDir()
+			if locErr != nil || checkCacheAccess(join(local, "SpireCoach", "runtime")) != nil {
+				return fmt.Errorf("模型缓存访问检查失败：%w", err)
+			}
+			fmt.Println("主缓存不可写，将使用备用运行目录。可选模型下载仍需主缓存权限。")
 		}
 	}
 	lock := join(bin, ".ai-advisor-install-lock")

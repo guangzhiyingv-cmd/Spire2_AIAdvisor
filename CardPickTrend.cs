@@ -17,6 +17,7 @@ internal sealed partial class CardPickTrend : Control
     public CardPickTrend()
     {
         Name = NodeName;
+        TextureFilter = TextureFilterEnum.Linear;
         MouseFilter = MouseFilterEnum.Ignore;
         frame.SetCornerRadiusAll(10);
         frame.SetBorderWidthAll(1);
@@ -52,6 +53,7 @@ internal sealed partial class CardPickTrend : Control
         DrawSetTransform(Vector2.Zero, 0, Vector2.One * scale);
         var size = Size / scale;
         var font = GetThemeFont("font");
+        var numbers = CardDigits.Mixed(font);
         DrawStyleBox(frame, new Rect2(Vector2.Zero, size));
         DrawString(font, new(21, 41), LocalText("逐层选取率","逐層選取率","Pick rate by floor"),
             fontSize: 27, modulate: Gold);
@@ -61,7 +63,7 @@ internal sealed partial class CardPickTrend : Control
         for (int percent = 0; percent <= 100; percent += 25) {
             float y = Mathf.Lerp(bottom, top, percent / 100f);
             DrawLine(new(left,y), new(right,y), Grid, 1);
-            DrawString(font, new(4,y + 6), $"{percent}%", HorizontalAlignment.Right, left - 15, 17, Ink);
+            DrawString(numbers, new(4,y + 6), $"{percent}%", HorizontalAlignment.Right, left - 15, 17, Ink);
         }
         DrawLine(new(left,top), new(left,bottom), Grid, 1);
         int last = rates.Length - 1;
@@ -69,7 +71,7 @@ internal sealed partial class CardPickTrend : Control
         void Tick(int floor) {
             float x = X(floor);
             DrawLine(new(x,bottom), new(x,bottom+5), Ink, 1);
-            DrawString(font, new(x-24,bottom+25), floor.ToString(), HorizontalAlignment.Center, 48, 17, Ink);
+            DrawString(numbers, new(x-24,bottom+25), floor.ToString(), HorizontalAlignment.Center, 48, 17, Ink);
         }
         Tick(1);
         for (int floor = 10; floor < last - 3; floor += 10) Tick(floor);

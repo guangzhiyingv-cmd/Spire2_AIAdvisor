@@ -5,3 +5,6 @@ __pycache__/
 /release/
 /杀戮尖塔2-MOD封面-得意黑.png
 /卡牌选取率查询-轻毛玻璃.png
+
+# Full checkpoints ship in release archives. Keep the verified manifest in Git.
+/spirenet/models/*.pt

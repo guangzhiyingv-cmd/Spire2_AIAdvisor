@@ -1,20 +1,16 @@
-SpireNet v2.1 for Slay the Spire 2 v0.114.0
-Upstream: https://github.com/YuuLuo/spirenet
-Python sources and optional native tokenizer: 8e36987ed6e47268685665ed3fbadf1123bbbc78 (MIT, see LICENSE).
-Weights: https://github.com/YuuLuo/spirenet/releases/tag/v2.1
-models/SHA256SUMS is copied from the upstream release repository.
+SpireNet by YuuLuo
+https://github.com/YuuLuo/spirenet
+https://github.com/YuuLuo/spire-advisor/tree/5ee19efb6a881a64a13aa5c5f99d633559843925
 
-policy.py loads the official FP32 EMA weights. The worker caches the fixed
-catalog embeddings, uses exact single-position shapes for CPU inference. The packaged catalog_features.npz contains numeric inputs generated
-with distribution/prepare_spirenet_features.py from the matching local game.
-The vocabulary and catalog hashes are 0x82D83FD5 and 0x94BE17D6.
+The in-game label "SpireNet v2.2" identifies the six standard A10 checkpoints
+supplied for this build in STS2-v0.114.0-A10-six-roles-1207ctrl-20261203.zip.
+See models/SHA256SUMS for their exact identities. The label is local to this
+build. The archive targets v0.114.0 and does not include Dread checkpoints.
 
-_native.cp312-win_amd64.pyd is the optional Windows CPython 3.12 build of
-upstream py/native/spire_native.c. The Python tokenizer is also available.
-This build uses Zig 0.14.1 cc with -O2 -fno-strict-aliasing -shared and
--target x86_64-windows-gnu, CPython 3.12 and NumPy 2 headers and python312.lib.
-Upstream includes build instructions for MSVC and Linux.
-
-The four performance probes for each character are public v0.114.0 observations
-from the v2.1 host using that checkpoint’s observation flags. A0 seed 12
-provided the probes except for Defect’s card reward (seed 13).
+The Python inference modules, tables and observation changes are adapted from
+SpireAdvisor 1.7.4 (MIT, LICENSE-SpireAdvisor.txt) and SpireNet (LICENSE).
+The adapter preserves local player mapping and supports the older game API.
+The policy verifies hashes, loads EMA parameters strictly and uses NumPy for
+tokenization. The legacy native extension and catalog_features.npz are unused.
+The four probes per role are older v0.114.0 public observations (A0 seed 12,
+except Defect card reward seed 13). They test inference, not playing strength.

@@ -109,6 +109,10 @@ dotnet build "$stable/AlphaDefectAdvisor.csproj" -c Release \
 
 产物在各自工程的 `bin/Release/net9.0/AlphaDefectAdvisor.dll`。本机试跑时先退出游戏，把产物按表中名称放进已安装的 `SlayTheSpire2.app/Contents/MacOS/mods/AlphaDefectAdvisor/`。同目录较小的 `AlphaDefectAdvisor.dll` 是根据游戏版本选择适配器的加载器。两个分支都要支持的改动，应分别合入、编译和测试。正式版工作目录在 Git 仓库外，提交时记得把改过的正式版源码归档回仓库，归档内容沿用原快照文件清单。
 
+### 构建带复盘和 SpireNet v2.2 的开发版
+
+构建 3.0.0 时请将上面的 BaseLib 引用换成 v3.4.9。正式版请将解压来源换成 [开发版适配器快照](distribution/sources/stable-adapter-3.0.0-v0.111.1.zip)，解压到新的工作目录。Beta 直接编译当前源码。两个版本都要同时更新适配器、设置 PCK、字体、`cardstats/card-picks-v1.json.gz`、`worker.py` 和整个新版推理目录。请按 `spirenet/models/SHA256SUMS` 准备 1207 六份权重，勿混用已发布的 2.8.2 权重。保留两份 .table 文件，跳过旧的 .pyd 和 catalog_features.npz。在已安装推理依赖的环境运行 `python distribution/test-win-estimate.py`，可核对六个角色的胜率及行动概率。
+
 ## 发布前核对
 
 - **模型与运行环境**：六个 SpireNet 权重已随 Git 源码提供，可运行 `(cd "$repo/spirenet/models" && shasum -a 256 -c SHA256SUMS)`。平台运行环境、BaseLib 和已构建的 PCK 可从对应 Release ZIP 的 `安装资源/` 取回。

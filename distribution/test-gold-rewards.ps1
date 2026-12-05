@@ -35,6 +35,9 @@ Check $rewards $null
 $rewards.Choices.Clear()
 Add-Choice $rewards TakeReward $gold
 Check $rewards 0
+$gold.ParentRewardSet = [Runtime.CompilerServices.RuntimeHelpers]::GetUninitializedObject($gold.GetType().GetProperty('ParentRewardSet').PropertyType)
+Check $rewards $null
+$gold.ParentRewardSet = $null
 Add-Choice $rewards Leave $null
 Check $rewards 0
 foreach ($kind in 'Event', 'Shop', 'CardReward') {

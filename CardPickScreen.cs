@@ -11,8 +11,27 @@ using MegaCrit.Sts2.Core.Nodes.CommonUi;
 using MegaCrit.Sts2.Core.Nodes.Screens;
 using MegaCrit.Sts2.Core.Nodes.Screens.MainMenu;
 using static AlphaDefectAdvisor.CardPickMenu;
+using static AlphaDefectAdvisor.AdvisorMenuStyle;
 
 namespace AlphaDefectAdvisor;
+
+// Shared by the card statistics screen and the single-player review.
+internal static class AdvisorMenuStyle
+{
+    internal const string Backdrop = "14212a", Gold = "e5c67f", Muted = "b6c6c6", Rule = "7b9ea377";
+    internal const string BodyFontPath = "res://themes/kreon_regular_shared.tres";
+
+    internal static Control SetupOption(AdvisorDropdown button, Container parent, string[] labels, Action changed)
+    {
+        // NDropdown raises itself in its parent on open. A dedicated slot keeps
+        // the filters in reading order and its menu on the main game viewport.
+        var slot = new MarginContainer();
+        button.Configure(labels, index => { button.ShowSelection(index, labels[index]); changed(); });
+        parent.AddChild(slot);
+        slot.AddChild(button);
+        return slot;
+    }
+}
 
 internal sealed partial class CardPickScreen : NSubmenu
 {
@@ -29,7 +48,7 @@ internal sealed partial class CardPickScreen : NSubmenu
     private readonly VBoxContainer tiers = new() { Name = "Tiers", SizeFlagsHorizontal = SizeFlags.ExpandFill };
     private readonly Label context = new(), floorLabel = new(), between = new();
     private readonly RichTextLabel footer = new();
-    private readonly Color gold = new("e5c67f"), soft = new("b6c6c6");
+    private readonly Color gold = new(Gold), soft = new(Muted);
     private readonly List<Tile> tiles = [];
     private readonly List<CardModel> order = [];
     private readonly Dictionary<string,PickCounts> byId = new(StringComparer.Ordinal);
@@ -45,11 +64,11 @@ internal sealed partial class CardPickScreen : NSubmenu
     private readonly Queue<Tile> offscreenArt = new();
     private readonly Queue<(HBoxContainer Row, ScrollContainer Lane, CardModel Model, PickCounts Counts, int Tier)> pendingTiles = new();
     private const int FooterMargin = 60, FooterHeight = 84;
-    private const string BodyFontPath = "res://themes/kreon_regular_shared.tres";
     internal bool Initialized { get; private set; }
     private const string CardScenePath = "res://scenes/cards/card.tscn";
     private ulong nextArtRetry = ulong.MaxValue;
-    private int tileHeight = 102, tileWidth = 70;
+    private const int MinTileWidth = 70;
+    private int tileHeight = 102, tileWidth = MinTileWidth;
     private sealed record Tile(CardModel Model, Button Box, ScrollContainer Lane)
     {
         public NCard? Art;
@@ -65,7 +84,7 @@ internal sealed partial class CardPickScreen : NSubmenu
         Theme = new Theme { DefaultFont = GD.Load<Font>(BodyFontPath), DefaultFontSize = 23 };
         SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
         loading = CardPickData.ReadAsync();
-        var backdrop = new ColorRect { Color = new("14212af7"), MouseFilter = MouseFilterEnum.Ignore };
+        var backdrop = new ColorRect { Color = new(Backdrop+"f7"), MouseFilter = MouseFilterEnum.Ignore };
         AddChild(backdrop);
         backdrop.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
         var layout = new VBoxContainer { Name = "Content" };
@@ -101,10 +120,12 @@ internal sealed partial class CardPickScreen : NSubmenu
         SetupFloor(from, filters);
         between.Text = "–"; Decorate(between, 22, soft); filters.AddChild(between);
         SetupFloor(to, filters);
-        Decorate(context, 21, soft); context.AutowrapMode = TextServer.AutowrapMode.WordSmart;
+        Decorate(context, 21, soft);
+        CardDigits.Apply(context);
+        context.AutowrapMode = TextServer.AutowrapMode.WordSmart;
         context.Text = LocalText("正在读取统计…","正在讀取統計…","Loading statistics…");
         layout.AddChild(context);
-        var line = new ColorRect { Color = new("7b9ea377"), CustomMinimumSize = new(0,2), MouseFilter = MouseFilterEnum.Ignore };
+        var line = new ColorRect { Color = new(Rule), CustomMinimumSize = new(0,2), MouseFilter = MouseFilterEnum.Ignore };
         layout.AddChild(line);
         scroll.SizeFlagsVertical = SizeFlags.ExpandFill; scroll.FollowFocus = true;
         layout.AddChild(scroll); scroll.AddChild(tiers); tiers.AddThemeConstantOverride("separation", 4);
@@ -155,22 +176,11 @@ internal sealed partial class CardPickScreen : NSubmenu
             SizeFlagsVertical = SizeFlags.ShrinkCenter, Text = LocalText("查看升级", "查看升級", "Show upgrades") };
         row.AddChild(caption);
         caption.AddThemeFontSizeOverride("font_size", 23);
-        caption.AddThemeColorOverride("font_color", new Color("e5c67f"));
+        caption.AddThemeColorOverride("font_color", new Color(Gold));
         caption.AddThemeFontOverride("font", parent.GetThemeDefaultFont());
         caption.ApplyLocaleFontSubstitution(FontType.Regular, "font");
         caption.Pressed += tick.ForceToggleTick;
         return row;
-    }
-
-    private static Control SetupOption(AdvisorDropdown button, Container parent, string[] labels, Action changed)
-    {
-        // NDropdown raises itself in its parent on open. A dedicated slot keeps
-        // the filters in reading order and its menu on the main game viewport.
-        var slot = new MarginContainer();
-        button.Configure(labels, index => { button.ShowSelection(index, labels[index]); changed(); });
-        parent.AddChild(slot);
-        slot.AddChild(button);
-        return slot;
     }
 
     private void SetupFloor(SpinBox box, Container parent)
@@ -324,17 +334,22 @@ internal sealed partial class CardPickScreen : NSubmenu
 
     private Control TableText(string text, int size, Color color, HorizontalAlignment alignment = HorizontalAlignment.Left)
     {
-        // StS2 stretches its logical canvas on high-DPI displays. Rasterize these
-        // small figures at twice their logical size, independently of the card art.
-        const int density = 2;
         var slot = new Control { CustomMinimumSize = new(0, size + 6), MouseFilter = MouseFilterEnum.Ignore };
-        var label = new Label { Scale = Vector2.One / density, MouseFilter = MouseFilterEnum.Ignore,
+        var label = new Label { MouseFilter = MouseFilterEnum.Ignore,
             HorizontalAlignment = alignment, VerticalAlignment = VerticalAlignment.Center,
             TextureFilter = TextureFilterEnum.Linear, ClipText = true };
-        Decorate(label, size * density, color);
+        Decorate(label, size, color);
+        if (text.Contains('%')) {
+            CardDigits.Apply(label);
+            // Leave room for the low-sample asterisk even at the minimum tile width.
+            int pixels = size;
+            var font = label.GetThemeFont("font");
+            while (pixels > 12 && font.GetStringSize(text, fontSize: pixels).X > MinTileWidth) pixels--;
+            label.AddThemeFontSizeOverride("font_size", pixels);
+        }
         label.Text = text;
         slot.AddChild(label);
-        void Resize() => label.Size = slot.Size * density;
+        void Resize() => label.Size = slot.Size;
         slot.Resized += Resize;
         Resize();
         return slot;
@@ -345,6 +360,7 @@ internal sealed partial class CardPickScreen : NSubmenu
         label.BbcodeEnabled=false;label.FitContent=true;label.ScrollActive=false;
         label.MouseFilter=MouseFilterEnum.Ignore;label.AutowrapMode=TextServer.AutowrapMode.WordSmart;
         SetBodyFont(label,"normal_font");
+        CardDigits.Apply(label, "normal_font");
         label.AddThemeFontSizeOverride("normal_font_size",size);
         label.AddThemeColorOverride("default_color",new Color("d3d7d1"));
     }
@@ -373,7 +389,7 @@ internal sealed partial class CardPickScreen : NSubmenu
         if (scroll.Size.Y < 20) return;
         int height = Math.Clamp((int)((scroll.Size.Y-23)/6)-5,80,118);
         if (height == tileHeight) return;
-        tileHeight=height;tileWidth=Math.Max(70, (int)MathF.Ceiling((height-25)*.73f)+8);
+        tileHeight=height;tileWidth=Math.Max(MinTileWidth, (int)MathF.Ceiling((height-25)*.73f)+8);
         foreach (var tile in tiles) {
             tile.Box.CustomMinimumSize=new(tileWidth,tileHeight);
             if (tile.Art is { } card) PlaceCard(card);

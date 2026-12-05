@@ -115,7 +115,7 @@ func TestMacSteamLibrary(t *testing.T) {
 	check(true)
 }
 
-func TestRetireOnlyOfficialWeights(t *testing.T) {
+func TestRetireOnlyOfficialFiles(t *testing.T) {
 	dir := t.TempDir()
 	dst := join(dir, "mods", advisor)
 	if err := os.MkdirAll(join(dst, "models"), 0755); err != nil {
@@ -128,8 +128,8 @@ func TestRetireOnlyOfficialWeights(t *testing.T) {
 		t.Fatal(err)
 	}
 	const rel = "models/test.pt"
-	retiredWeights[rel] = []string{fmt.Sprintf("%x", sha256.Sum256([]byte("official")))}
-	defer delete(retiredWeights, rel)
+	retiredFiles[rel] = []string{fmt.Sprintf("%x", sha256.Sum256([]byte("official")))}
+	defer delete(retiredFiles, rel)
 	for _, data := range []string{"official", "custom"} {
 		if err := os.MkdirAll(join(dst, "models"), 0755); err != nil {
 			t.Fatal(err)
@@ -147,5 +147,115 @@ func TestRetireOnlyOfficialWeights(t *testing.T) {
 		if data == "official" && !os.IsNotExist(err) || data == "custom" && (err != nil || string(kept) != data) {
 			t.Fatalf("%s: %s %v", data, kept, err)
 		}
+	}
+}
+
+func TestRuntimeUpgrade(t *testing.T) {
+	for _, tc := range []struct {
+		name, old                   string
+		offline, bad, install, fail bool
+		code                        int
+	}{
+		{"missing", "0.0.0.0", false, false, true, false, 0},
+		{"old", "14.51.36247.00", false, false, true, false, 0},
+		{"same", vcBaseline, false, false, false, false, 0},
+		{"newer", "14.52.37029.1", false, false, false, false, 0},
+		{"offline usable", vcBaseline, true, false, false, false, 0},
+		{"offline missing", "0.0.0.0", true, false, false, true, 0},
+		{"invalid signature", "0.0.0.0", false, true, false, true, 0},
+		{"cancelled", "0.0.0.0", false, false, true, true, 1602},
+		{"restart", "0.0.0.0", false, false, true, false, 3010},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			current, called := tc.old, false
+			err := updateVC(func(path string) (string, error) {
+				if path == "" {
+					return current, nil
+				}
+				if tc.bad {
+					return "", errors.New("unsigned")
+				}
+				return vcBaseline, nil
+			}, func(path string) error {
+				if tc.offline {
+					return errors.New("offline")
+				}
+				return nil
+			},
+				func(path string) (int, error) {
+					called = true
+					if tc.code == 0 {
+						current = vcBaseline
+					}
+					return tc.code, nil
+				})
+			if called != tc.install || (err != nil) != tc.fail {
+				t.Fatalf("install=%v err=%v", called, err)
+			}
+		})
+	}
+}
+func TestInstalledMetadata(t *testing.T) {
+	path := os.Getenv("ADVISOR_TEST_SIGNED_VC")
+	if path == "" {
+		t.Skip("optional real Windows metadata check")
+	}
+	old, err := inspectVC("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	latest, err := inspectVC(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Log("installed", old, "signed candidate", latest)
+	if !vcAtLeast(latest, vcBaseline) {
+		t.Fatal(latest)
+	}
+}
+
+func TestPackagedInstall(t *testing.T) {
+	dir := os.Getenv("ADVISOR_TEST_PACKAGE")
+	if dir == "" {
+		t.Skip("optional full package integration test")
+	}
+	var index bundle
+	if err := readJSON(join(dir, "清单.json"), &index); err != nil {
+		t.Fatal(err)
+	}
+	game := t.TempDir()
+	// Exercise the upgrade path from the previously bundled dependency.
+	old := join(game, "mods", base)
+	if err := os.MkdirAll(old, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(join(old, "BaseLib.json"), []byte(`{"id":"BaseLib","version":"v3.4.8"}`), 0644); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{base, advisor} {
+		if err := updateMod(game, dir, id, index.Files[id], true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if version := readManifest(old, base).Version; version != index.BaseVersion || !versionOK(version, "3.4.9") {
+		t.Fatalf("installed BaseLib %q, expected %q (at least 3.4.9)", version, index.BaseVersion)
+	}
+	if version := readManifest(join(game, "mods", advisor), advisor).Version; version != index.Version {
+		t.Fatalf("installed advisor %q, expected %q", version, index.Version)
+	}
+}
+func TestPlaneTail(t *testing.T) {
+	dir := t.TempDir()
+	src := join(dir, "input.pt")
+	dst := join(dir, "restored.pt")
+	if err := os.WriteFile(src+".planes", []byte("aebfcgd"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := installFile(src, dst); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(dst)
+	if err != nil || string(b) != "abcdefg" {
+		t.Fatal(string(b), err)
 	}
 }

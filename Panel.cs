@@ -19,7 +19,7 @@ internal sealed class AdvisorPanel
     readonly SceneTree tree;
     readonly Font sharedBodyFont;
     readonly AdvisorInputLayer layer = new() { Layer = 90 };
-    const int DefaultWidth = 600, MinWidth = 260, Edge = 8, Margin = 18, Density = 2;
+    const int DefaultWidth = 600, MinWidth = 260, Edge = 8, Margin = 18;
     float preferredWidth = DefaultWidth, preferredHeight; // Zero height follows the current text.
     Vector2I resizeEdge;
     Rect2 startRect;
@@ -31,6 +31,8 @@ internal sealed class AdvisorPanel
     readonly Panel panel = new() { MouseFilter = Control.MouseFilterEnum.Stop };
     readonly Label context;
     readonly Label saveWarning;
+    Label? independentWarning;
+    CanvasLayer? warningLayer;
     readonly Label best;
     readonly Label others;
     readonly ColorRect metricRule = new() { Color=new Color("739d8970"), MouseFilter=Control.MouseFilterEnum.Ignore };
@@ -138,25 +140,25 @@ internal sealed class AdvisorPanel
 
     Label AddLabel(Control parent, int size, string color)
     {
-        // Rasterize larger glyphs for high-DPI windows, within the same logical bounds.
+        // Render at the final logical size. The viewport handles high-DPI scaling.
         var label = new Label {
-            Scale = Vector2.One / Density, TextureFilter = CanvasItem.TextureFilterEnum.Linear,
+            TextureFilter = CanvasItem.TextureFilterEnum.Linear,
             AutowrapMode = TextServer.AutowrapMode.WordSmart,
             MouseFilter = Control.MouseFilterEnum.Ignore };
-        label.AddThemeFontSizeOverride("font_size", size * Density);
+        label.AddThemeFontSizeOverride("font_size", size);
         label.AddThemeColorOverride("font_color", new Color(color));
         parent.AddChild(label);
         return label;
     }
 
     // Measure at the actual wrap width and with the current locale's glyph metrics.
-    // Size is in raster pixels; sibling positions and the panel are in logical pixels.
+
     static float Place(Label label, float y, float width, float x = 0)
     {
         label.Position = new(x, y);
-        label.Size = new(width * Density, label.Size.Y);
-        float height = Mathf.Ceil(label.GetMinimumSize().Y / Density) + 2;
-        label.Size = new(width * Density, height * Density);
+        label.Size = new(width, label.Size.Y);
+        float height = Mathf.Ceil(label.GetMinimumSize().Y) + 2;
+        label.Size = new(width, height);
         return y + height;
     }
 
@@ -320,17 +322,53 @@ internal sealed class AdvisorPanel
         Layout();
     }
 
-    public void SetSaveWarning(bool show)
+    // Keep save protection visible even when the user has hidden AI suggestions.
+    public void SetIndependentSaveWarning(string? message,bool recovered)
     {
-        if (saveWarning.Visible == show) return;
+        if (message==null) {
+            if (independentWarning is { Visible:true }) independentWarning.Hide();
+            return;
+        }
+        if (independentWarning==null) {
+            warningLayer=new CanvasLayer { Layer=91 };
+            tree.Root.AddChild(warningLayer);
+            independentWarning=new Label {
+                Name="AdvisorSaveWarning", Position=new Vector2(30,110), Size=new Vector2(620,0),
+                AutowrapMode=TextServer.AutowrapMode.WordSmart, MouseFilter=Control.MouseFilterEnum.Ignore
+            };
+            warningLayer.AddChild(independentWarning);
+            var box=new StyleBoxFlat { BgColor=new Color("14211ef5"), BorderColor=new Color("f59b81"),
+                ContentMarginLeft=18, ContentMarginRight=18, ContentMarginTop=12, ContentMarginBottom=12 };
+            box.SetBorderWidthAll(1);
+            box.SetCornerRadiusAll(8);
+            independentWarning.AddThemeStyleboxOverride("normal",box);
+            independentWarning.AddThemeFontOverride("font",sharedBodyFont);
+            independentWarning.ApplyLocaleFontSubstitution(FontType.Regular,"font");
+            independentWarning.AddThemeFontSizeOverride("font_size",23);
+        }
+        if (independentWarning.Text!=message) {
+            independentWarning.AddThemeColorOverride("font_color",new Color(recovered ? "88d6b3" : "ffca9d"));
+            ((StyleBoxFlat)independentWarning.GetThemeStylebox("normal")).BorderColor=new Color(recovered ? "619e8b" : "f59b81");
+            independentWarning.Position=recovered ? new Vector2(Math.Max(12,(tree.Root.GetVisibleRect().Size.X-620)/2),90) : new Vector2(30,110);
+            independentWarning.Text=message;
+            independentWarning.Size=new Vector2(620,0);
+        }
+        independentWarning.Show();
+    }
+
+    string? saveDetail;
+    public void SetSaveWarning(bool show,string? detail=null)
+    {
+        if (saveWarning.Visible == show && saveDetail==detail) return;
+        saveDetail=detail;
         saveWarning.Visible = show;
         if (show) RefreshSaveWarning();
         SetTransparency(transparency);
         Layout();
     }
 
-    void RefreshSaveWarning() => saveWarning.Text = Ui.T(
-        "存档异常提醒\n连续两个节点未能确认存档更新。读档可能丢失进度，请先暂停推进，暂勿 SL 或退出游戏。",
+    void RefreshSaveWarning() => saveWarning.Text = saveDetail ?? Ui.T(
+        "存档异常提醒\n连续两个节点未能核实存档，已停止接管。暂勿读档或退出。请在日志查找 Failed to save run 和 [Advisor save]，确认磁盘空间与存档目录权限。",
         "Save warning\nCould not verify the last two checkpoints. Pause here and avoid reloading or quitting. You may lose progress.");
 
     public void SetTransparency(float percent)

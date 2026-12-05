@@ -1,32 +1,63 @@
 # AI决策学习 · 杀戮尖塔 2
 
-在 Steam 版《杀戮尖塔 2》中查看 AI 的战斗和选路建议，也可以在主菜单或暂停菜单查询卡牌选取率。单人模式支持 AI 接管，联机时每位玩家自行操作。
+**3.0.0** 支持游戏 v0.111.1 和 v0.114.0。使用 SpireNet v2.2 查看局内建议、预计胜率和分幕抓牌统计。想自己打完再复盘，可以只开「启用AI评价报告（单人）」，关闭局内分析。联机只提供本机角色的建议。
 
-## 下载 2.8.2
+[更新说明](docs/3.0.0/发布声明.md) · [核验记录](docs/3.0.0/核验记录.md) · [Steam 创意工坊](https://steamcommunity.com/sharedfiles/filedetails/?id=3846750678&l=schinese)
 
-先在游戏主菜单查看版本号，再按电脑系统下载表中对应的 ZIP。安装包已包含默认模型和 CPU 推理环境。
+## 下载 3.0.0
 
-| 游戏版本 | Windows x64（Intel / AMD） | macOS 12 及以上（Apple 芯片） |
+| 平台 | 下载 | 安装方式 |
 | --- | --- | --- |
-| 正式版 `v0.111.1` | [下载 Windows 正式版][stable-win] | [下载 Mac 正式版][stable-mac] |
-| Beta 版 `v0.114.0` | [下载 Windows Beta 版][beta-win] | [下载 Mac Beta 版][beta-mac] |
+| Windows x64 | **[推荐安装器](https://github.com/zyf072/Spire2_AIAdvisor/releases/download/v3.0.0/AIAdvisor-3.0.0-Windows-Installer.zip)** | 完整解压并运行安装程序。包含 BaseLib 3.4.9 和兼容组件 |
+| Windows x64 | [手动安装包](https://github.com/zyf072/Spire2_AIAdvisor/releases/download/v3.0.0/AIAdvisor-3.0.0-Windows-x64.zip) | 自行准备依赖 |
+| Apple 芯片 Mac | [手动安装包](https://github.com/zyf072/Spire2_AIAdvisor/releases/download/v3.0.0/AIAdvisor-3.0.0-macOS-Apple-Silicon-Manual.zip) | macOS 12 及以上，沿用原运行环境，本次未在 Mac 实机验证 |
 
-也可以在 [GitHub Releases](https://github.com/zyf072/Spire2_AIAdvisor/releases/latest) 的 **Assets** 中找到上述中文安装包。
+手动安装时，退出游戏，将压缩包内的 `AlphaDefectAdvisor` 文件夹放到游戏的 `mods` 目录。Mac 的目录在 `SlayTheSpire2.app/Contents/MacOS/mods`。启用 BaseLib 3.4.9 或以上版本及相应兼容组件。请只启用一份本模组。
 
-## 安装
+[全部安装包和增量更新](https://github.com/zyf072/Spire2_AIAdvisor/releases/tag/v3.0.0) · [本地诊断与存档恢复指南](https://github.com/zyf072/Spire2_AIAdvisor/releases/download/v3.0.0/AIAdvisor-3.0.0-Guide-zh.md) · [文件校验值](https://github.com/zyf072/Spire2_AIAdvisor/releases/download/v3.0.0/SHA256SUMS.txt)
+
+## 重要通知
+
+> 当前工坊版本实际文件仍然为2.1.1版本，不支持多人联机、不支持v0.111.1正式版、没有F7全程接管、AI模型权重没有更新为SpireNet v2.1版本。因为倦怠的安东尼没有审核通过我的文件。可以去B站“杀戮尖塔2 学习机器了”视频下获取最新版的网盘链接。
+
+上文保留工坊原通知，供仍收到 2.1.1 的玩家核对。工坊说明与订阅文件可能不同步，请以游戏模组列表里实际加载的版本为准。GitHub 上方下载链接直接提供 3.0.0。
+
+如果你已经安装过早期 3.0.0，可使用[存档保护更新补丁](https://github.com/zyf072/Spire2_AIAdvisor/releases/download/v3.0.0/AIAdvisor-3.0.0-SaveRecovery.zip)。退出游戏后将压缩包内的模组文件夹合并到原安装目录。需要精简运行环境时请使用完整包。
+
+## Windows 安装器
 
 1. 退出游戏，把下载的 ZIP **完整解压**到普通文件夹。启动文件和「安装资源」文件夹应位于同一层。
-2. Windows 双击 `安装或卸载.exe`，Mac 双击 `安装或卸载.command`。在安装器主菜单输入 **1** 并回车，核对游戏目录。若安装器找不到游戏，可在 Steam 库右键《杀戮尖塔 2》，选择「管理 → 浏览本地文件」，将打开的目录粘贴给安装器。
-3. 如果提示缺少 **BaseLib**，在依赖选择菜单输入 **2** 可安装随包提供的 v3.4.8 和兼容性组件。也可以选择创意工坊订阅，等 Steam 下载完成后再运行安装器。
+2. 双击 `安装或卸载.exe`。在安装器主菜单输入 **1** 并回车，核对游戏目录。若安装器找不到游戏，可在 Steam 库右键《杀戮尖塔 2》，选择「管理 → 浏览本地文件」，将打开的目录粘贴给安装器。
+3. 如果提示缺少 **BaseLib**，在依赖选择菜单输入 **2** 可安装随包提供的依赖和兼容性组件（3.0.0 随包提供 v3.4.9）。也可以选择创意工坊订阅，等 Steam 下载完成后再运行安装器。
 4. 看到「安装完成」后启动游戏。在模组列表中启用 BaseLib、兼容性组件和「AI决策学习」，按游戏提示重启。
 
 ## 更新和故障排查
 
-2.8.2 已修复正式版 v0.111.1 搭配 BaseLib 3.4.8 时的初始化错误。更新后请到模组列表核对实际加载的版本。若同时安装了独立包和[创意工坊版](https://steamcommunity.com/sharedfiles/filedetails/?id=3846750678&l=schinese)，旧副本可能仍在生效。
+3.0.0 安装器已统一使用 BaseLib 3.4.9。更新后请到模组列表核对实际加载的版本。若同时安装了独立包和[创意工坊版](https://steamcommunity.com/sharedfiles/filedetails/?id=3846750678&l=schinese)，旧副本可能仍在生效。
 
 模型加载或推理失败时，可在 AI 面板查看排查建议并复制报错信息。反馈时请附上游戏版本、模组版本、角色和模型。联机问题请注明人数、房主或客机及游戏模式。
 
 Windows 用户可在报错后按 Win + R，输入 `%APPDATA%\SlayTheSpire2\logs`，打开 `godot.log`。若异常内容不同，请提供游戏和模组版本，以及 `Exception thrown when calling mod initializer` 附近的错误信息，尤其是以 `--->` 开头的行。分享前可遮去个人路径。
+
+## 3.0.0 功能
+
+![单人AI评价报告](docs/3.0.0/report.png)
+
+[深色评价报告与操作说明](2.9.3复盘界面.md)
+
+[Cascadia Mono 高清显示修复与实拍对照](2.9.2字体修复.md)
+
+[单人复盘、界面实拍与六角色抓牌统计](2.9.1更新与采样.md)
+
+[本地自检、存档恢复与实测说明](2.9.0更新与排障.md)
+
+- **预计胜率**以绿色显示在原计时器左侧。模型根据当前局面估计本局通关概率，动画、领取奖励和下一次计算期间保留最近的估计，新结果返回后原位更新。切换模型、关闭分析或结束对局会清除旧值。下方百分比表示各项行动的推荐概率。
+- **历史抓取率**随奖励选牌页的升级预览框一起开关。样本来自 SpireNet v2.2 的进阶 10 对局，每个角色 1,000 局。卡下方显示当前角色在本幕拿取该牌的次数除以它在本幕出现的次数。预览升级不会改变统计。换幕后自动切换统计，当前幕没有样本时显示「—」。
+- **推荐高亮**用金色描边标出首选手牌或候选卡。需要指定敌人时，金色四角框标出目标。推荐跳过或结束回合时不标牌。
+
+- **药水和事件**也会标出首选。用药时可同时看到药水槽和目标敌人的金色四角框。
+- **单人自动操作**随 AI 分析启用。战后独立金币和遗物默认自动领取，可以分别关闭。已移除独立自动斩杀。手动模式只提示出牌，F7/F8 接管时由模型选牌。
+- **AI 评价报告**默认开启，可独立于局内分析使用。只开报告时在本机后台评分，不显示建议或自动操作。关闭报告会停止新记录，仍可在单人结算页「继续」上方和历史记录页下方正中查看已有报告。左侧显示一致率，右侧按楼层列出决策。一致时只列一次选择，有分歧时对照显示双方选择。按抓牌、先古之民、路线、事件和营地比较手动选择，支持按幕筛选、只看分歧和展开原始概率。旧战绩无法补算。早期设计见[设计与验证说明](AI评价报告与SpireNet-v2.2设计说明.md)。
 
 ## 第一次使用
 
@@ -34,25 +65,34 @@ Windows 用户可在报错后按 Win + R，输入 `%APPDATA%\SlayTheSpire2\logs`
 
 **更新或卸载**时先退出游戏。用新版安装包运行安装器，主菜单选 **1** 更新。选 **2** 并按提示确认即可卸载。更多操作说明见 ZIP 内的 `安装资源/安装与使用.md`。
 
-奖励页有金币时，面板优先提示领取，跳过模型打分。单人全程接管会自动领完金币，再分析其他奖励。仅查看建议、仅接管战斗或联机时，金币仍由玩家点击领取。
+单人启用局内分析时，无需开启接管即可自动领取战后独立金币和遗物。自动领金币前会核验战后存档，每个档位通常只保留最近一份。核验失败会暂停自动领奖并重试。互斥奖励保留选择，联机由玩家领取。全程接管仍按接管逻辑操作。
+
+Windows 完整包已精简运行环境，保留六角色原始 FP32 权重。新版安装器升级时只移除名称和校验值均匹配的已淘汰文件，同名自定义模型会保留。完整包首次启动会解压到新的缓存目录，旧缓存不会自动删除。只更新代码的增量包会沿用已有运行环境。
+
+Windows 下若主缓存和备用缓存都无法使用，且检测到可安全修复的目录权限问题，会弹窗请求授权。确认后只修复所列缓存目录的当前账户权限，再自动重试。取消后本次启动不再询问。
 
 ## 多人联机兼容
 
 使用人数上限扩展模组时，SpireNet 可在超过四人的房间中为本地玩家提供建议。模型最多读取四人的详细信息，按原座次保留前三人和第四人。如果你坐在第五位或之后，第四个模型席位会留给你。其余队友仍可作为战斗目标，但建议可能不够准确。此功能仍在测试，联机不支持自动接管。
 
-## 存档提醒
+## 存档核验与本机自检
 
-启用 AI 分析后，单人玩家和联机房主进入新节点时，模组会只读核对当前本地存档。连续两个节点未能确认进度时，AI 面板会显示提醒，折叠后仍可见。确认保存恢复后，提醒会自动消失。联机客机不检查房主的存档。
+领金币前的固定副本用于核验和额外备份，自动恢复不会直接读取这份副本。自动恢复优先使用游戏提交本地存档时保留的待写入记录。3.0.0 还会在 F7 全程接管期间滚动保存一份可核验的副本，详见[F7 与存档自动恢复](docs/3.0.0/F7与存档自动恢复.md)。主档暂时写不进去时，后台会自动重试，解锁后自动写回并核验。重启后，原生「继续」也会检查可恢复的记录。主档仍被占用但原状态可确认时，可直接读取已核验副本。关闭局内分析也有存档保护。遇到冲突、数据缺失或无法确认时会暂停接管并提示，避免覆盖新进度。快速 SL 私有缓存和 Steam 云端覆盖仍可能导致回退。
 
-看到提醒时请暂停推进，先不要读档或退出。若开启了全程接管，请先用接管快捷键停止。可检查存档所在磁盘的剩余空间，并保留游戏日志中包含 `Save check` 或 `Failed to save run` 的内容。提醒不会自动暂停游戏、改写存档或验证 Steam 云同步。
+模型启动或推理出错时自动检查缓存目录、运行包、当前权重和依赖。Windows 安装器会检查微软 VC++ x64 并按需更新。
 
-开发者在 Mac 上接手项目时，可按交接指南获取源码、构建两个游戏分支并制作安装包。[Mac 开发交接 README](README-Mac.md)
+## 从源码构建
+
+完整安装包已经含有六角色权重。仅从 Git 克隆源码时，需要另外恢复权重。使用 Python 3.11 或更高版本，在仓库根目录执行以下命令，脚本会逐一核对 `spirenet/models/SHA256SUMS`，保留已有的自定义文件。
+
+```sh
+gh release download v3.0.0 --repo zyf072/Spire2_AIAdvisor --pattern AIAdvisor-3.0.0-Update.zip
+python distribution/restore-weights.py AIAdvisor-3.0.0-Update.zip
+```
+
+也可直接下载手动安装包，将其路径传给同一脚本。测试版适配器使用仓库根目录源码，正式版见[对应源码快照](distribution/sources/stable-adapter-3.0.0-v0.111.1.zip)。[Mac 开发交接指南](README-Mac.md)中的旧版构建示例以 v2.8.2 为基线。
+
 
 ## 许可与来源
 
 本项目的原创代码采用 [MIT 许可证](LICENSE)。模型、字体、依赖及其他第三方内容遵循各自的许可，详见[来源说明](licenses/SOURCES.txt)、[SpireNet 声明](spirenet/NOTICE.txt)和 [AlphaDefect 声明](NOTICE-AlphaDefect.md)。
-
-[stable-win]: https://github.com/zyf072/Spire2_AIAdvisor/releases/download/v2.8.2/AIAdvisor-2.8.2-Stable-v0.111.1-Windows-x64.zip
-[stable-mac]: https://github.com/zyf072/Spire2_AIAdvisor/releases/download/v2.8.2/AIAdvisor-2.8.2-Stable-v0.111.1-macOS-Apple-Silicon.zip
-[beta-win]: https://github.com/zyf072/Spire2_AIAdvisor/releases/download/v2.8.2/AIAdvisor-2.8.2-Beta-v0.114.0-Windows-x64.zip
-[beta-mac]: https://github.com/zyf072/Spire2_AIAdvisor/releases/download/v2.8.2/AIAdvisor-2.8.2-Beta-v0.114.0-macOS-Apple-Silicon.zip

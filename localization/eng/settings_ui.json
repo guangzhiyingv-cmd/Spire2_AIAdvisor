@@ -1,4 +1,7 @@
 {
+  "ALPHADEFECTADVISOR-ENABLE_REVIEW.title": "Enable AI run review (solo)",
+  "ALPHADEFECTADVISOR-AUTO_COMBAT_GOLD.title": "Collect post-combat gold (solo)",
+  "ALPHADEFECTADVISOR-AUTO_COMBAT_RELICS.title": "Auto-claim combat relics (solo)",
   "ALPHADEFECTADVISOR-COMBAT_HOTKEY.title": "AI combat control shortcut",
   "ALPHADEFECTADVISOR-COMBAT_HOTKEY_CAPTURE.title": "Press a shortcut (Esc to cancel)",
   "ALPHADEFECTADVISOR-COMBAT_HOTKEY_RESET.title": "Reset to F8",

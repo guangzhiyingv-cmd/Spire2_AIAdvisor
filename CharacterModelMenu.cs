@@ -40,7 +40,7 @@ internal sealed partial class AdvisorSettings
             sources.AddChild(button);
             return button;
         }
-        var spireSource = Source("SpireNet", "https://github.com/YuuLuo/spirenet/releases");
+        var spireSource = Source("SpireNet v2.2", "https://github.com/YuuLuo/spirenet/releases");
         var alphaSource = Source("AlphaDefect", "https://github.com/hmty-CHEN/AlphaDefect-Public/releases");
         body.AddChild(new Control { CustomMinimumSize = new(0, 10), MouseFilter = Control.MouseFilterEnum.Ignore });
 
@@ -71,7 +71,7 @@ internal sealed partial class AdvisorSettings
             line.AddChild(retry);
 
             var choose = new AdvisorDropdown { Name = "ModelSelect_" + role };
-            choose.Configure(["SpireNet", "AlphaDefect"], index => ChooseFamily(role, index == 0 ? "spirenet" : "alphadefect"),
+            choose.Configure(["SpireNet v2.2", "AlphaDefect"], index => ChooseFamily(role, index == 0 ? "spirenet" : "alphadefect"),
                 ["SpireNetOption", "AlphaDefectOption"]);
             line.AddChild(choose);
             options.Add(choose);
@@ -84,11 +84,11 @@ internal sealed partial class AdvisorSettings
                 string? error = DownloadError(role);
                 string source = SelectedFamily(role);
                 bool changedFocus = retry.Visible != (error != null);
-                string spireTip = supports ? "SpireNet v2.1 · " + role.ToLowerInvariant() : "";
+                string spireTip = supports ? "SpireNet v2.2 · " + role.ToLowerInvariant() : "";
                 string backupTip = path ?? (Scanning ? "" : ModelText("PENDING"));
-                choose.ShowSelection(source == "spirenet" ? 0 : 1, source == "spirenet" ? "SpireNet" : "AlphaDefect",
+                choose.ShowSelection(source == "spirenet" ? 0 : 1, source == "spirenet" ? "SpireNet v2.2" : "AlphaDefect",
                     source == "spirenet" ? spireTip : backupTip);
-                choose.ShowOption(0, supports ? "SpireNet" : "SpireNet" + ModelText("UNSUPPORTED"), supports, spireTip);
+                choose.ShowOption(0, supports ? "SpireNet v2.2" : "SpireNet v2.2" + ModelText("UNSUPPORTED"), supports, spireTip);
                 string backupLabel = path == null && !progress.HasValue && !Scanning
                     ? "AlphaDefect" + ModelText("INSTALL") : "AlphaDefect";
                 choose.ShowOption(1, backupLabel, !progress.HasValue && (!Scanning || path != null), backupTip);
@@ -201,6 +201,14 @@ internal sealed partial class AdvisorDropdown : NDropdown
         foreach (var item in items)
             item.FocusMode = available[item.DisplayIndex] ? FocusModeEnum.All : FocusModeEnum.None;
         if (available[Selected]) items[Selected].GrabFocus();
+    }
+
+    internal bool DismissMenu()
+    {
+        if (menu?.Visible != true) return false;
+        CloseDropdown();
+        GrabFocus();
+        return true;
     }
 
     public override void _Process(double delta) => PositionMenu();

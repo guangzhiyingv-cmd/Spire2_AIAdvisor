@@ -44,11 +44,11 @@ internal static class Screens
     static Choice Offer(ActionKind kind, string label, object? a = null, object? b = null, string? key = null, float f0 = 0) =>
         new(label, NoAction) { Kind = kind, A = a, B = b, Key = key, F0 = f0 };
 
-    static IEnumerable<T> Visible<T>(Node parent) where T : Control
+    internal static IEnumerable<T> Visible<T>(Node parent) where T : Control
     {
         foreach (Node n in parent.GetChildren())
         {
-            if (n is CanvasItem item && !item.IsVisibleInTree()) continue;
+            if (n.IsQueuedForDeletion() || (n is CanvasItem item && !item.IsVisibleInTree())) continue;
             if (n is T match) yield return match;
             foreach (var child in Visible<T>(n)) yield return child;
         }
@@ -67,7 +67,8 @@ internal static class Screens
         return field == null ? default : (T?)field.GetValue(obj);
     }
 
-    public static Decision? Read(Player me, RunSession view) => ReadForModel(me, view, false);
+    internal static bool IsReviewScreen() => ActiveScreenContext.Instance.GetCurrentScreen()
+        is NMapScreen or NEventRoom or NRestSiteRoom or NCardRewardSelectionScreen or NRewardsScreen;
 
     public static Decision? ReadForModel(Player me, RunSession view, bool spireNet, bool driving = false)
     {
@@ -256,6 +257,26 @@ internal static class Screens
             }
         }
         return d;
+    }
+
+    // ForceClick uses the same synchronizer as a player click and disables the
+    // button before awaiting the reward. Never click through a follow-up choice.
+    static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Reward, object> claimed = new();
+    internal static string? ClaimCombatReward(Player me)
+    {
+        if (ActiveScreenContext.Instance.GetCurrentScreen() is not NRewardsScreen screen ||
+            Field<RewardsSet>(screen, "_rewardsSet") is not { Room: MegaCrit.Sts2.Core.Rooms.CombatRoom } set || set.Player != me) return null;
+        foreach (var button in Visible<NRewardButton>(screen)) {
+            if (!button.IsEnabled || button.Reward is not { SuccessfullySelected: false, ParentRewardSet: null } reward ||
+                !set.Rewards.Contains(reward) || claimed.TryGetValue(reward, out _)) continue;
+            if (!(reward is GoldReward && AdvisorSettings.AutoCombatGold ||
+                  reward is RelicReward && AdvisorSettings.AutoCombatRelics)) continue;
+            string name = reward.Description.GetFormattedText();
+            claimed.Add(reward, new object());
+            button.ForceClick();
+            return name;
+        }
+        return null;
     }
 
     static Decision Rewards(NRewardsScreen screen, Player me)

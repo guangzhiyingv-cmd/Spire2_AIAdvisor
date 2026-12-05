@@ -1,7 +1,8 @@
-SpireNet v2.1 by YuuLuo
-https://github.com/YuuLuo/spirenet/releases/tag/v2.1
-The encoder and policy use the MIT-licensed release. The release fingerprints
-for the six checkpoints are in spirenet/models/SHA256SUMS.
+SpireNet and SpireAdvisor by YuuLuo
+https://github.com/YuuLuo/spirenet
+https://github.com/YuuLuo/spire-advisor
+See spirenet/NOTICE.txt, LICENSE, LICENSE-SpireAdvisor.txt and models/SHA256SUMS
+under spirenet/ for the 1207 checkpoints and adapted MIT-licensed sources.
 
 AlphaDefect by Qiyue Chen and the AlphaDefect authors
 https://github.com/hmty-CHEN/AlphaDefect-Public/releases

@@ -29,7 +29,9 @@ def entry(name, executable=False):
 def build(args, platform, arch, label, tmp):
     manifest = json.loads((ROOT / (ADVISOR + ".json")).read_bytes())
     base_version = json.loads((args.baselib / "BaseLib.json").read_bytes())["version"]
-    assert base_version == "v3.4.8"
+    required = next(d["min_version"] for d in manifest["dependencies"] if d["id"] == "BaseLib")
+    if base_version.lstrip("v") != required:
+        raise ValueError(f"Expected BaseLib {required}, got {base_version}")
     version = manifest["version"]
     name = f"AI决策学习-{version}-{label}-中文安装包.zip"
     mod_zip = tmp / "mod.zip"

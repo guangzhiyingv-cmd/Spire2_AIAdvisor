@@ -52,11 +52,17 @@ def package(runtime_from, dll, pck, output):
                 archive.write(ROOT / name, MOD + name)
             for name in ("LICENSE-AlphaDefect.txt", "NOTICE-AlphaDefect.md"):
                 archive.write(ROOT / name, MOD + "licenses/" + name)
+            weights = {line.split()[1] for line in (ROOT / "spirenet/models/SHA256SUMS").read_text().splitlines()}
+            for name in weights:
+                if not (ROOT / "spirenet/models" / name).is_file():
+                    raise FileNotFoundError(name)
             for directory in ("assets", "licenses", "probes", "spirenet"):
                 for path in sorted((ROOT / directory).rglob("*")):
                     if not path.is_file() or "__pycache__" in path.parts or path.suffix == ".pyc":
                         continue
-                    if path.suffix == ".pyd" and "osx-arm64" in pack:
+                    if path.suffix == ".pyd" or path.name == "catalog_features.npz":
+                        continue
+                    if path.suffix == ".pt" and path.name not in weights:
                         continue
                     archive.write(path, MOD + path.relative_to(ROOT).as_posix())
         temporary.replace(output)

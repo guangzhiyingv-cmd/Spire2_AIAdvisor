@@ -16,7 +16,16 @@ public static class DiagnosisTests
                 throw new Exception(d.Report);
             if (family == "alphadefect" && !d.Remedy.Contains("重新下载")) throw new Exception(d.Remedy);
         }
-        Check(new UnauthorizedAccessException(@"C:\Users\Private User\cache"), "runtime", "", "拒绝");
+        Check(new UnauthorizedAccessException(@"C:\Users\Private User\cache"), "runtime", "", "模型缓存");
+        Check(new UnauthorizedAccessException("old.partial"), "runtime", "", "模型缓存");
+        const string both = "profile-cache FAILED UnauthorizedAccessException\nlocal-cache FAILED UnauthorizedAccessException";
+        Check(new IOException(), "runtime", both, "主缓存和备用缓存");
+        Check(new IOException("disk full"), "runtime", both, "空间不足");
+        var hint = ModelDiagnostic.Create(new ModelFailure("runtime", new IOException(), both),
+            "runtime", "IRONCLAD", "spirenet", "0.114.0", "3.0.0", true);
+        if (hint.Remedy.Contains("右键") || hint.Remedy.Contains("勾选")) throw new Exception(hint.Remedy);
+        Check(new UnauthorizedAccessException("cache-consent-cancelled"), "runtime", both, "已取消");
+        Check(new UnauthorizedAccessException("cache-repair-failed"), "runtime", both, "未成功");
         Check(new IOException("Insufficient free space"), "runtime", "", "空间");
         Check(new InvalidDataException(), "runtime", "", "解压");
         Check(new PlatformNotSupportedException(), "runtime", "", "不受支持");
