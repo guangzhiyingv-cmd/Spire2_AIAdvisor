@@ -4,16 +4,12 @@
 
 [更新说明](docs/3.0.0/发布声明.md) · [核验记录](docs/3.0.0/核验记录.md) · [Steam 创意工坊](https://steamcommunity.com/sharedfiles/filedetails/?id=3846750678&l=schinese)
 
-## 下载 3.0.0
-
-按游戏版本和系统下载**一个**安装包。新装和升级都用同一个入口。
+## 下载与安装
 
 | 游戏版本 | Windows x64 | Mac（Apple 芯片） |
 | --- | --- | --- |
 | 正式版 v0.111.1（五角色） | [下载 472.4 MB](https://github.com/zyf072/Spire2_AIAdvisor/releases/download/v3.0.0/AIAdvisor-3.0.0-Stable-v0.111.1-Windows-x64.zip) | [下载 495.7 MB](https://github.com/zyf072/Spire2_AIAdvisor/releases/download/v3.0.0/AIAdvisor-3.0.0-Stable-v0.111.1-macOS-Apple-Silicon.zip) |
 | 测试版 v0.114.0（含愚者） | [下载 542.2 MB](https://github.com/zyf072/Spire2_AIAdvisor/releases/download/v3.0.0/AIAdvisor-3.0.0-Beta-v0.114.0-Windows-x64.zip) | [下载 565.5 MB](https://github.com/zyf072/Spire2_AIAdvisor/releases/download/v3.0.0/AIAdvisor-3.0.0-Beta-v0.114.0-macOS-Apple-Silicon.zip) |
-
-[本地诊断与恢复指南](https://github.com/zyf072/Spire2_AIAdvisor/blob/main/docs/3.0.0/详细修改与恢复指南.md) · [F7 存档保护](https://github.com/zyf072/Spire2_AIAdvisor/blob/main/docs/3.0.0/F7与存档自动恢复.md) · [核验记录](https://github.com/zyf072/Spire2_AIAdvisor/blob/main/docs/3.0.0/核验记录.md) · [SHA-256](https://github.com/zyf072/Spire2_AIAdvisor/blob/main/docs/3.0.0/SHA256SUMS.txt)
 
 ## 重要通知
 
@@ -30,6 +26,8 @@
 看到「安装完成」后启动游戏，在模组列表中启用 BaseLib、兼容组件和「AI决策学习」，按游戏提示重启。
 
 ## 更新和故障排查
+
+[本地诊断与恢复指南](https://github.com/zyf072/Spire2_AIAdvisor/blob/main/docs/3.0.0/详细修改与恢复指南.md) · [F7 存档保护](https://github.com/zyf072/Spire2_AIAdvisor/blob/main/docs/3.0.0/F7与存档自动恢复.md) · [核验记录](https://github.com/zyf072/Spire2_AIAdvisor/blob/main/docs/3.0.0/核验记录.md) · [SHA-256](https://github.com/zyf072/Spire2_AIAdvisor/blob/main/docs/3.0.0/SHA256SUMS.txt)
 
 3.0.0 安装器已统一使用 BaseLib 3.4.9。更新后请到模组列表核对实际加载的版本。若同时安装了独立包和[创意工坊版](https://steamcommunity.com/sharedfiles/filedetails/?id=3846750678&l=schinese)，旧副本可能仍在生效。
 
