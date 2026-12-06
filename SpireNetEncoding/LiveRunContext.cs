@@ -22,6 +22,12 @@ public sealed class RunContext(RunState run)
     private int fourthGameSeat = 3;
     internal int GameSeat(int modelSeat) => modelSeat == 3 ? fourthGameSeat : modelSeat;
 
+    internal IEnumerable<int> MendTargets(int actor)
+    {
+        for (int i = 0; i < ModelPlayers.Count; i++)
+            if (i != actor) yield return i;
+    }
+
     internal int SelectView(int localSeat)
     {
         var players = Run.Players;

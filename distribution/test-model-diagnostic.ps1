@@ -1,7 +1,7 @@
 # Run with PowerShell 7.5+ (no game installation required).
 $ErrorActionPreference = 'Stop'
 $source = Get-Content (Join-Path $PSScriptRoot '../ModelDiagnostic.cs') -Raw
-Add-Type -TypeDefinition ("using System; using System.IO; using System.Linq; " + $source + @'
+Add-Type -TypeDefinition ("#nullable enable annotations`n" + "using System; using System.IO; using System.Linq; using System.Collections.Generic; " + $source + @'
 public static class DiagnosisTests
 {
     public static void Run()
@@ -18,6 +18,9 @@ public static class DiagnosisTests
         }
         Check(new UnauthorizedAccessException(@"C:\Users\Private User\cache"), "runtime", "", "模型缓存");
         Check(new UnauthorizedAccessException("old.partial"), "runtime", "", "模型缓存");
+        const string writable = "profile-cache OK\nlocal-cache OK\nruntime-pack OK\ncheckpoint FAILED";
+        Check(new IOException("runtime unpack failed",new UnauthorizedAccessException()), "runtime", writable, "解压运行文件");
+        Check(new IOException("runtime rename failed",new UnauthorizedAccessException()), "runtime", writable, "重命名");
         const string both = "profile-cache FAILED UnauthorizedAccessException\nlocal-cache FAILED UnauthorizedAccessException";
         Check(new IOException(), "runtime", both, "主缓存和备用缓存");
         Check(new IOException("disk full"), "runtime", both, "空间不足");
@@ -40,6 +43,11 @@ public static class DiagnosisTests
         Check(new Exception(), "infer", "SchemaError", "局面");
         Check(new Exception(), "infer", "MemoryError", "内存");
         Check(new Exception(), "infer", "", "尚未确定");
+        Check(new KeyNotFoundException("CARD.ACCELERANT (34551262)"), "selection", "", "选牌状态");
+        var full=ModelDiagnostic.Create(new ModelFailure("infer",new IOException(@"C:\Users\Private User\missing.pt"),
+            new string('x',12000)+"END_OF_TRACE"),"infer","SILENT","spirenet","0.114.0","3.0.1",true);
+        if(hint.NeedsFeedback || !full.NeedsFeedback || !full.Original.Contains("Private User") || full.Report.Contains("Private User") ||
+           !full.Report.EndsWith("END_OF_TRACE") || !full.Remedy.Contains("反馈")) throw new Exception("Incomplete report");
         var clean = ModelDiagnostic.Redact("File \"/Users/Private User/model.py\", line 31\n" +
             @"'C:\\Users\\Private User\\torch_cpu.dll'" + "\n" + @"\\Private User\share\weights.pt");
         if (clean.Contains("Private User") || !clean.Contains("torch_cpu.dll") ||

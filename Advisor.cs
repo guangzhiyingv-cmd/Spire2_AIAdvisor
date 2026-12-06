@@ -30,16 +30,22 @@ public static class Advisor
     public static void Initialize()
     {
         RuntimeFiles.Initialize();
-#if !STS2_STABLE
-        SorrowfulStrikeLocalization.Install();
-#endif
-        RunReview.Install(new Harmony("local.alphadefect.review"));
-        CheckpointRepair.Install(new Harmony("local.alphadefect.checkpoints"));
-        CardPickMenu.Install();
-        RewardUpgradePreview.Install();
         BaseLib.Config.ModConfigRegistry.Register("AlphaDefectAdvisor", AdvisorSettings.Open());
-        AdvisorSettings.CheckInstalled();
+        CheckpointRepair.Install(new Harmony("local.alphadefect.checkpoints"));
+#if !STS2_STABLE
+        Optional("card localization", SorrowfulStrikeLocalization.Install);
+#endif
+        Optional("review", () => RunReview.Install(new Harmony("local.alphadefect.review")));
+        Optional("card statistics", CardPickMenu.Install);
+        Optional("reward preview", RewardUpgradePreview.Install);
+        Optional("optional models", AdvisorSettings.CheckInstalled);
         Callable.From(Attach).CallDeferred();
+    }
+
+    static void Optional(string feature, Action install)
+    {
+        try { install(); }
+        catch (Exception ex) { RecentErrors.Record(feature,"可选功能初始化失败。请核对游戏分支、BaseLib 版本和重复安装，重启游戏。",ex); }
     }
 
     static void Attach()
@@ -51,7 +57,10 @@ public static class Advisor
             tree.ProcessFrame += controller.Update;
             tree.Root.TreeExiting += controller.Close;
             GD.Print("[AlphaDefectAdvisor] Ready · " + runtime);
-        } catch (Exception ex) { GD.PushError("[AlphaDefectAdvisor] " + ex); }
+        } catch (Exception ex) {
+            RecentErrors.Record("AI 面板启动","请核对游戏和模组版本，运行对应的安装器后重启。",ex);
+            if (DisplayServer.GetName()!="headless") OS.Alert("AI 面板启动失败。请核对安装版本。若仍失败，请反馈设置中的「最近报错」或 logs/godot.log。\n"+ex,"AI决策学习");
+        }
     }
 }
 
@@ -82,13 +91,14 @@ internal sealed class Controller
     WorkerModel? preparingModel, failedModel;
     Exception? loadError;
     ulong retryLoadAt;
-    sealed record Position(object Run, DecisionKind Kind, string Role, InferenceOptions Options, bool Chinese, byte[] Frame, List<Choice>? Targets)
+    sealed record Position(object Run, DecisionKind Kind, string Role, InferenceOptions Options, bool Chinese, byte[] Frame, List<Choice>? Targets, Screens.SelectionState? Selection)
     {
         public bool Matches(Position? other, bool executing)
         {
             if (other == null || Kind != other.Kind || !ReferenceEquals(Run, other.Run) || Role != other.Role || Options != other.Options ||
                 Chinese != other.Chinese || !Frame.AsSpan().SequenceEqual(other.Frame)) return false;
-            if (!executing && Kind != DecisionKind.Map) return true;
+            if (Kind == DecisionKind.CardSelect && Selection?.Matches(other.Selection) != true) return false;
+            if (!executing && Kind is not (DecisionKind.Map or DecisionKind.CardSelect)) return true;
             if (Targets == null || other.Targets == null || Targets.Count != other.Targets.Count) return false;
             for (int i = 0; i < Targets.Count; i++) {
                 var a = Targets[i];
@@ -101,6 +111,8 @@ internal sealed class Controller
         }
     }
     Position? pendingKey, lastKey;
+    Screens.SelectionState? previousSelection;
+    ulong selectionUnstableSince;
     string lastError = "";
     string lastBest = "", lastOther = "";
     int lastBestIndex;
@@ -110,6 +122,7 @@ internal sealed class Controller
     int idleInterval = 50;
     object? previousRun;
     bool? showingAdvice;
+    bool showingWin;
     static readonly Dictionary<string,int> Formats = new() {
 #if !STS2_STABLE
         ["FOOL"]=27,
@@ -130,6 +143,8 @@ internal sealed class Controller
         Observation.RouteSummary = true;
         var harmony = new Harmony("local.alphadefect.advisor.preview");
         harmony.CreateClassProcessor(typeof(Screens.ChooseOneSource)).Patch();
+        try { harmony.CreateClassProcessor(typeof(Screens.SelectionSource)).Patch(); }
+        catch (Exception ex) { GD.PushWarning("[Advisor] Selection source unavailable: " + ex); }
 #if !STS2_STABLE
         Observation.RawPreview.Install(harmony);
 #endif
@@ -184,6 +199,12 @@ internal sealed class Controller
         CheckpointRepair.Tick();
         visuals.UpdateRates(run);
         bool live = AdvisorSettings.EnableAnalysis;
+        bool showWin = live && AdvisorSettings.ShowWinEstimate;
+        if (showWin != showingWin) {
+            showingWin = showWin;
+            indicator.Show(showWin && ReferenceEquals(previousRun,run) ? displayedWin : null);
+            next = 0;
+        }
         ulong now = Time.GetTicksMsec();
         if (!ReferenceEquals(run,monitoredRun) || now>=nextSaveCheck) {
             monitoredRun=run;
@@ -220,7 +241,7 @@ internal sealed class Controller
                 ReleaseHotkey();
                 mapRecommendation.Clear();
                 indicator.Show(null);
-                visuals.Show(null);
+                visuals.ClearAdvice();
             }
         }
         if ((full.Active || pilot.Tracking) && RunSession.TrySoloPlayer(state) == null) {
@@ -243,6 +264,7 @@ internal sealed class Controller
         long allocated = measure ? GC.GetAllocatedBytesForCurrentThread() : 0;
         RunReview.Reset();
         Choice? highlight = null;
+        bool staleSelection = false;
         // Keep the last estimate through animations, reward collection and asynchronous inference.
         try {
             panel.SetSaveWarning(live && unsafeSave,saves.Detail);
@@ -311,6 +333,18 @@ internal sealed class Controller
             // Reading rewards above preserves context for the subsequent card pick.
             if (reviewOnly && (onRewards || !Screens.IsReviewScreen())) return;
             if (!onRewards) decision = Screens.ReadForModel(me, view, options.Family == "spirenet", full.Active);
+            var selection = decision == null ? null : Screens.SelectionOf(decision);
+            if (selection != null && !selection.Matches(previousSelection)) {
+                previousSelection = selection;
+                pendingKey = null;
+                staleSelection = true;
+                if (selectionUnstableSince == 0) selectionUnstableSince = now;
+                if (now - selectionUnstableSince >= 1500) throw new SelectionChanged("Selection never stabilized across consecutive reads");
+                next = now + 50;
+                Wait(Ui.T("正在核对选牌…","Checking card selection…"));
+                return;
+            }
+            previousSelection = selection;
             if (decision == null) { Wait(Ui.T("等待可操作的决策界面", "Waiting for a decision")); return; }
             string hint = state.Players.Count > 4 && options.Family == "spirenet"
                 ? Ui.T(" · 联机建议（详细信息限本人和3名队友）", " · Co-op (details for you and 3 allies)")
@@ -334,7 +368,7 @@ internal sealed class Controller
             byte[] bytes;
             if (options.Family == "spirenet") {
                 try { bytes = SpireNetObservation.Build(view, decision); }
-                catch (Exception) when (forced) {
+                catch (Exception ex) when (forced && ex is not SelectionChanged) {
                     // Some single-button transitions have no encodable observation.
                     panel.Show(header, Clean(highlight!.Label) + "\n100.0%");
                     return;
@@ -347,7 +381,7 @@ internal sealed class Controller
                 bytes = Observation.Build(view, decision, true).Serialize();
             }
             var key = new Position(state, decision.Kind, character, options, Ui.Chinese, bytes,
-                full.Active || decision.Kind is DecisionKind.Combat or DecisionKind.CardSelect or DecisionKind.Map ? decision.Choices : null);
+                full.Active || decision.Kind is DecisionKind.Combat or DecisionKind.CardSelect or DecisionKind.Map ? decision.Choices : null,selection);
             if (pending is { IsCompleted: true }) {
                 var task = pending;
                 pending = null;
@@ -409,10 +443,23 @@ internal sealed class Controller
                 var currentWorker = worker;
                 pending = Task.Run(() => currentWorker.Infer(character, bytes, options, measure));
             }
-        } catch (Exception ex) { Error(Ui.T("读取当前界面时遇到问题", "Could not read the current screen"),ex); }
+        } catch (Exception ex) when (ex is SelectionChanged || ex is KeyNotFoundException && view.Selecting != null) {
+            staleSelection = true;
+            highlight = null;
+            pendingKey = lastKey = null;
+            next = now + 150;
+            if (selectionUnstableSince == 0) selectionUnstableSince = now;
+            if (now - selectionUnstableSince < 1500)
+                Wait(Ui.T("选牌状态已变化，正在重新读取…","Card selection changed. Reading again…"));
+            else Error(Ui.T("选牌状态仍不一致","Card selection still differs"),ex,"selection");
+        } catch (Exception ex) {
+            highlight = null;
+            Error(Ui.T("读取当前界面时遇到问题", "Could not read the current screen"),ex);
+        }
         finally {
-            indicator.Show(live ? displayedWin : null);
-            visuals.Show(live ? highlight : null);
+            if (!staleSelection) selectionUnstableSince = 0;
+            indicator.Show(showWin ? displayedWin : null);
+            if (live) visuals.Show(highlight);
             if (measure) metrics.Record(started, allocated, worker, panel);
             else metrics.Reset(panel);
         }
@@ -471,7 +518,9 @@ internal sealed class Controller
         if (!panel.Retrying(model))
             panel.Show(options.DisplayName, LocalChecks.Running(model)
                 ? Ui.T("正在自检缓存权限、文件和运行库…","Checking cache permissions, files and dependencies…")
-                : Ui.T("模型加载中", "Loading model…"));
+                : WeightRecovery.Downloading == character
+                    ? Ui.T("正在从 GitHub 补齐当前角色权重…", "Restoring this character’s weights from GitHub…")
+                    : Ui.T("模型加载中", "Loading model…"));
         idleInterval = 50;
         next = now + 50;
         if (preparing == null && pending is not { IsCompleted: false }) {
@@ -520,14 +569,14 @@ internal sealed class Controller
             lastError = report;
         }
     }
-    void Error(string title, Exception ex)
+    void Error(string title, Exception ex, string stage="screen")
     {
         mapRecommendation.Clear();
-        string message = ex.GetBaseException().Message;
-        if (message != lastError) GD.PushWarning("[AlphaDefectAdvisor] " + ex);
-        lastError = message;
         lastKey = null;
-        panel.Show(Ui.T("诊断", "Diagnostics"),title,message);
+        if (panel.ShowScreenError(title,ex,stage) is {} report && report != lastError) {
+            GD.PushWarning("[AlphaDefectAdvisor] " + report);
+            lastError = report;
+        }
     }
     void EndAnalysis()
     {
@@ -551,6 +600,8 @@ internal sealed class Controller
         worker = new ClockedWorker(runtimeDirectory);
         pending = null; preparing = null; preparingModel = failedModel = null;
         lastKey = pendingKey = null; previousRun = null;
+        previousSelection = null;
+        selectionUnstableSince = 0;
         retryAt = retryLoadAt = 0; loadError = null; lastError = "";
         refreshOnResult = false;
         idleInterval = 50;

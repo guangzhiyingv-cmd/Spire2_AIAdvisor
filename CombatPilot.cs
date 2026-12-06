@@ -38,6 +38,8 @@ internal sealed class CombatPilot
     GameAction? submitted;
     ulong requestedAt;
     (object Prompt, ActionKind Kind, object? Card, int Selected)? lastClick;
+    Screens.SelectionState? lastSelection;
+    ulong lastSelectionClick;
 
     static bool InSoloCombat(Player? player) => player != null && player.Creature.IsAlive &&
         player.Creature.CombatState != null && CombatManager.Instance.IsInProgress && !CombatManager.Instance.IsOverOrEnding &&
@@ -83,6 +85,7 @@ internal sealed class CombatPilot
         submitted = null;
         awaiting = null;
         lastClick = null;
+        lastSelection = null;
     }
 
     void OnEnqueued(GameAction action)
@@ -151,9 +154,10 @@ internal sealed class CombatPilot
                     run.ActionQueueSynchronizer.RequestEnqueue(new EndPlayerTurnAction(me, turn));
                     break;
             }
-        } catch (Exception ex) {
+        } catch (SelectionChanged) { throw; }
+        catch (Exception ex) {
             Stop();
-            GD.PushWarning("[AI决策学习] Combat control stopped: " + ex.GetBaseException().Message);
+            throw new InvalidOperationException("Combat control stopped",ex);
         }
     }
 
@@ -180,23 +184,32 @@ internal sealed class CombatPilot
             if (grid._peekButton.IsPeeking || grid._completionSource.Task.IsCompleted) return;
             prompt = controls = grid;
         } else return;
+        Screens.CheckSelection(decision,screen,choice);
         var click = (prompt!, choice.Kind, choice.A, decision.Selected);
-        if (lastClick == click) return;
+        var state = Screens.SelectionOf(decision)!;
+        if (lastClick == click && state.Matches(lastSelection)) {
+            if (Time.GetTicksMsec()-lastSelectionClick > 3500)
+                throw new SelectionChanged($"No response to {choice.Kind} for {choice.A}. Duplicate click suppressed.");
+            return;
+        }
         if (choice.Kind == ActionKind.SelectCard && choice.A is CardModel card) {
-            var holder = controls.FindChildren("*", "", true, false).OfType<NCardHolder>()
-                .FirstOrDefault(h => ReferenceEquals(h.CardModel, card) && h.IsVisibleInTree() && h.Hitbox.IsEnabled);
-            if (holder == null) return;
+            var holders = controls.FindChildren("*", "", true, false).OfType<NCardHolder>()
+                .Where(h => ReferenceEquals(h.CardModel, card) && h.IsVisibleInTree() && h.Hitbox.IsEnabled).Take(2).ToArray();
+            if (holders.Length != 1) throw new SelectionChanged($"Expected one active holder for {card}, found {holders.Length}");
+            var holder = holders[0];
             Actions++;
             lastClick = click;
+            lastSelection = state;
+            lastSelectionClick = Time.GetTicksMsec();
             holder.EmitSignal(NCardHolder.SignalName.Pressed, holder);
         } else if (choice.Kind is ActionKind.ConfirmSelection or ActionKind.Leave) {
-            var button = controls is NChooseACardSelectionScreen one ? one._skipButton :
-                controls.FindChildren("*", "", true, false).OfType<NClickableControl>()
-                    .FirstOrDefault(b => (choice.Kind == ActionKind.Leave ? b is NBackButton : b is NConfirmButton) &&
-                        b.IsEnabled && b.IsVisibleInTree());
-            if (button is not { IsEnabled: true } || !button.IsVisibleInTree()) return;
+            var button = controls is NChooseACardSelectionScreen one ? one._skipButton : choice.A as NClickableControl;
+            if (button is not { IsEnabled: true } || !controls.IsAncestorOf(button) || !button.IsVisibleInTree())
+                throw new SelectionChanged("Selection button changed");
             Actions++;
             lastClick = click;
+            lastSelection = state;
+            lastSelectionClick = Time.GetTicksMsec();
             button.ForceClick();
         }
     }

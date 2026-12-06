@@ -1,0 +1,23 @@
+[
+  {
+    "version": "3.0.0",
+    "bytes": 10816,
+    "source_category": 0,
+    "source_id": 0,
+    "sha256_without_episode_step_time": "efdca86305defa211af28e2c4673eae04e613a11c41f8fc89888dd348239c6e9"
+  },
+  {
+    "version": "3.0.1",
+    "bytes": 10816,
+    "source_category": 1,
+    "source_id": 303,
+    "sha256_without_episode_step_time": "2c1533a97fe88005025aa8b1cac8db04db192ac85e30810f76ef9815fcb147fb"
+  },
+  {
+    "version": "SpireAdvisor 1.7.4",
+    "bytes": 10816,
+    "source_category": 1,
+    "source_id": 303,
+    "sha256_without_episode_step_time": "2c1533a97fe88005025aa8b1cac8db04db192ac85e30810f76ef9815fcb147fb"
+  }
+]

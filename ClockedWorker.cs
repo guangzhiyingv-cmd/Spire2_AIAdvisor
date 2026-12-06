@@ -52,6 +52,7 @@ internal sealed class ClockedWorker(string root)
                 start.ArgumentList.Add(OperatingSystem.IsMacOS() ? "-IB" : "-B");
                 start.ArgumentList.Add("-u");
                 start.Environment["PYTHONIOENCODING"] = "utf-8";
+                start.Environment["ADVISOR_SPIRENET_MANIFEST"] = WeightRecovery.Manifest;
                 start.StandardErrorEncoding = Encoding.UTF8;
                 start.ArgumentList.Add(Path.Combine(root,"worker.py"));
                 process = Process.Start(start) ?? throw new IOException("Could not start Python");
@@ -90,7 +91,8 @@ internal sealed class ClockedWorker(string root)
     {
         if (ReadyFor(key)) return;
         loaded = null;
-        using var doc = await Exchange(child, new { op="prepare", character=key.Character, family=key.Family, model=key.Path, threads });
+        string? checkpoint = key.Family == "spirenet" ? await WeightRecovery.Resolve(root,key.Character) : null;
+        using var doc = await Exchange(child, new { op="prepare", character=key.Character, family=key.Family, model=key.Path, checkpoint, threads });
         var reply = doc.RootElement;
         if (reply.TryGetProperty("error", out var error)) throw new InvalidDataException(error.GetString());
         if (!reply.GetProperty("ready").GetBoolean() || reply.GetProperty("character").GetString() != key.Character ||

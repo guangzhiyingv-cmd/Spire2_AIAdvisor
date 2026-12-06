@@ -29,6 +29,10 @@ try {
     Rename-Item -LiteralPath (Join-Path $target 'python/python.exe') -NewName 'missing.exe'
     $repair=$resolve.Invoke($null,@([string]$primary,[string]$local,[string]$archive,$hash))
     if(!(Test-Path "$repair/python/python.exe") -or $repair -eq $target){throw 'incomplete runtime'}
+    Rename-Item -LiteralPath (Join-Path $repair 'python/python.exe') -NewName 'held.exe'
+    $fresh=$resolve.Invoke($null,@([string]$primary,[string]$local,[string]$archive,$hash))
+    if(!(Test-Path "$repair/python/held.exe") -or !(Test-Path "$fresh/python/python.exe")){throw 'old repair slot disturbed'}
+    if($resolve.Invoke($null,@([string]$primary,[string]$local,[string]$archive,$hash)) -ne $fresh){throw 'fresh slot not reused'}
     $caught=$false
     try{$resolve.Invoke($null,@([string]$primary,[string]$local,[string]$archive,('0'*64)))}catch{$caught=$_.Exception.ToString().Contains('integrity')}
     if(!$caught){throw 'bad digest accepted'}

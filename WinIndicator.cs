@@ -13,7 +13,7 @@ internal sealed class WinIndicator
     internal void Show(double? value)
     {
         var top=NRun.Instance?.GlobalUi?.TopBar;
-        if(value==null || top?.Timer==null) {
+        if(!AdvisorSettings.EnableAnalysis || !AdvisorSettings.ShowWinEstimate || value==null || top?.Timer==null) {
             if(GodotObject.IsInstanceValid(label)) label!.Hide();
             return;
         }

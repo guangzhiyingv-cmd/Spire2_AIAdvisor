@@ -7,5 +7,6 @@
   </PropertyGroup>
   <ItemGroup>
     <Reference Include="sts2" HintPath="$(GameDir)/sts2.dll" Private="false" />
+    <Reference Include="GodotSharp" HintPath="$(GameDir)/GodotSharp.dll" Private="false" />
   </ItemGroup>
 </Project>

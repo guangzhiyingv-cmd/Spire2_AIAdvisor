@@ -65,13 +65,7 @@ internal static class LocalChecks
             Verify(path+".pack",hash);
             return Directory.Exists(Path.Combine(RuntimeFiles.Cache,hash+".partial"))?"legacy .partial present (ignored)":"SHA256";
         });
-        if(model.Family=="spirenet") Test("checkpoint",()=>{
-            string dir=Path.Combine(mod,"spirenet","models");
-            var row=File.ReadLines(Path.Combine(dir,"SHA256SUMS")).Select(s=>s.Split(' ',StringSplitOptions.RemoveEmptyEntries))
-                .Single(r=>r.Length==2 && r[1].StartsWith(model.Character+"-",StringComparison.OrdinalIgnoreCase));
-            Verify(Path.Combine(dir,Path.GetFileName(row[1])),row[0]);
-            return row[1];
-        });
+        if(model.Family=="spirenet") Test("checkpoint",()=>WeightRecovery.Inspect(mod,model.Character));
         if(OperatingSystem.IsWindows()) Test("VC-x64",()=>{
             string? version=Microsoft.Win32.Registry.GetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64","Version",null) as string;
             if(!Version.TryParse(version?.TrimStart('v','V'),out var installed) || installed<new Version(14,52,37029))

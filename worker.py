@@ -114,7 +114,7 @@ def main():
                     start = perf_counter()
                     if family == "spirenet":
                         from policy import Policy
-                        net = Policy(character)
+                        net = Policy(character, checkpoint_path=req.get("checkpoint"))
                     else:
                         net = load(character, key[2])
                     active = key
@@ -144,7 +144,7 @@ def main():
                         result.update(inferMs=(perf_counter()-start)*1000, loadMs=load_ms)
         except Exception as exc:
             traceback.print_exc(file=sys.stderr)
-            result = {"error": str(exc)}
+            result = {"error": traceback.format_exc()}
         print(json.dumps(result, ensure_ascii=True, allow_nan=False), flush=True)
 
 if __name__ == "__main__":

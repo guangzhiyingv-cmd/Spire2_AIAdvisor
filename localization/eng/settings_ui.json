@@ -1,4 +1,8 @@
 {
+  "ALPHADEFECTADVISOR-SHOW_WIN_ESTIMATE.title": "Show in-game win estimate",
+  "ALPHADEFECTADVISOR-SHOW_ENEMY_HIGHLIGHT.title": "Highlight recommended enemies",
+  "ALPHADEFECTADVISOR-SHOW_CARD_HIGHLIGHT.title": "Highlight recommended cards",
+  "ALPHADEFECTADVISOR-SHOW_OPTION_HIGHLIGHT.title": "Highlight recommended potions and event options",
   "ALPHADEFECTADVISOR-ENABLE_REVIEW.title": "Enable AI run review (solo)",
   "ALPHADEFECTADVISOR-AUTO_COMBAT_GOLD.title": "Collect post-combat gold (solo)",
   "ALPHADEFECTADVISOR-AUTO_COMBAT_RELICS.title": "Auto-claim combat relics (solo)",

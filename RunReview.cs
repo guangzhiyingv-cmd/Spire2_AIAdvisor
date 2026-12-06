@@ -46,7 +46,7 @@ internal static class RunReview
     {
         try { work(); }
         catch (Exception ex) {
-            if (lastWarning != ex.Message) GD.PushWarning("[Advisor review] " + ex);
+            if (lastWarning != ex.Message) RecentErrors.Record("AI评价报告","检查本地磁盘空间，保留原报告，重新打开历史记录。",ex);
             lastWarning = ex.Message;
         }
     }
@@ -98,9 +98,15 @@ internal static class RunReview
                     // Keep only the final route choice at a revisited fork.
                     if (row.Group=="map") rows.RemoveAll(r=>r.Group=="map" && r.Act==row.Act && r.Floor==row.Floor);
                     rows.Add(row);
-                } catch(JsonException) { issue=Ui.T("部分记录损坏，已跳过。","Some damaged entries were skipped."); }
+                } catch(JsonException ex) {
+                    if (issue.Length==0) RecentErrors.Record("AI评价报告","已跳过损坏条目，保留其余记录。请保留原报告用于排查。",ex);
+                    issue=Ui.T("已跳过损坏条目。详情见设置中的「最近报错」。","Skipped damaged entries. See Recent errors in settings.");
+                }
             }
-        } catch(Exception ex) { issue=Ui.T("读取本地报告失败。","Could not read local report.");GD.PushWarning(ex.Message); }
+        } catch(Exception ex) {
+            issue=Ui.T("读取本地报告失败。请查看设置中的「最近报错」。","Could not read local report. See Recent errors in settings.");
+            RecentErrors.Record("AI评价报告","请保留报告文件，检查文件占用和磁盘状态后重新打开。",ex);
+        }
         return rows;
     }
 

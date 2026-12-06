@@ -35,7 +35,7 @@ internal sealed class RewardCheckpoint
         }
         if (!write.IsCompleted) return waiting;
         if (write.IsCompletedSuccessfully) return null;
-        GD.PushWarning("[Advisor save] Pre-gold checkpoint: "+write.Exception?.GetBaseException().Message);
+        if (write.Exception is {} error) RecentErrors.Record("领奖前存档","已暂停自动领奖并安排重试。若持续失败，请检查磁盘和存档同步，保留原存档和备份。",error);
         write=null;
         retryAt=System.Environment.TickCount64+3000;
         return Ui.T("战后存档尚未核验，已暂停自动领奖，稍后自动重试。","Checkpoint unverified. Automatic rewards paused. Retrying shortly.");

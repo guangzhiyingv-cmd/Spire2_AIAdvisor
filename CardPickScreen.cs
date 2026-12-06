@@ -413,8 +413,8 @@ internal sealed partial class CardPickScreen : NSubmenu
             loading = null;
             try { data = read.GetAwaiter().GetResult(); }
             catch (Exception ex) {
-                loadIssue = ex.Message;
-                GD.PushWarning("[AI Decision Tutor] Card statistics: " + ex.Message);
+                loadIssue = Ui.T("抓牌表读取失败，请运行安装器修复。若仍失败，请反馈设置中的「最近报错」。","Repair the installation. If needed, send Recent errors from settings.");
+                RecentErrors.Record("抓牌表","运行对应游戏版本的安装器修复统计文件。",ex);
             }
             ChangeRole();
         }

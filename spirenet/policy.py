@@ -1,5 +1,6 @@
 """CPU policy for SpireNet's v2.2 native public observation frames."""
 import hashlib
+import os
 from pathlib import Path
 
 import torch
@@ -17,7 +18,8 @@ BASE = Path(__file__).resolve().parent
 
 def _checkpoints():
     files, hashes = {}, {}
-    for line in (BASE / "models" / "SHA256SUMS").read_text(encoding="ascii").splitlines():
+    manifest = os.environ.get("ADVISOR_SPIRENET_MANIFEST") or (BASE / "models" / "SHA256SUMS").read_text(encoding="ascii")
+    for line in manifest.splitlines():
         digest, filename = line.split()
         role = filename.partition("-")[0]
         if (Path(filename).name != filename or not filename.endswith(".pt")
@@ -39,11 +41,11 @@ class SingleDecisionConfig(TokenizerConfig):
 
 
 class Policy:
-    def __init__(self, character, *, optimized=True):
+    def __init__(self, character, *, optimized=True, checkpoint_path=None):
         if character not in WEIGHTS:
             raise ValueError(f"SpireNet v2.2 has no {character} weights")
         filename = WEIGHTS[character]
-        path = BASE / "models" / filename
+        path = Path(checkpoint_path) if checkpoint_path else BASE / "models" / filename
         with path.open("rb") as fh:
             if hashlib.file_digest(fh, "sha256").hexdigest() != _HASHES[character]:
                 raise ValueError(f"SpireNet checkpoint checksum mismatch: {filename}")

@@ -35,6 +35,14 @@ foreach ($size in 1,2,3,4,5,6,8,12) {
         if ($view.Count -ne [Math]::Min(4,$size) -or ![object]::ReferenceEquals($view[$seat],$original[$local])) {
             throw "Wrong viewer for size=$size local=$local"
         }
+        $targets = @($contextType.GetMethod('MendTargets',$flags).Invoke($ctx,@($seat)) | ForEach-Object { $_ })
+        if ($targets.Count -ne $view.Count-1 -or ($targets | Sort-Object -Unique).Count -ne $targets.Count) {
+            throw "Missing or duplicate MEND target for size=$size local=$local"
+        }
+        foreach ($target in $targets) {
+            if ($target -lt 0 -or $target -ge $view.Count -or $target -eq $seat -or
+                $reverse.Invoke($ctx,@([int]$target)) -eq $local) { throw 'Invalid MEND target' }
+        }
         $encoderType.GetMethod('Begin',$flags).Invoke($encoder,@($ctx,$null))
         if ($encoderType.GetField('_nSeats',$flags).GetValue($encoder) -ne $view.Count) { throw 'Wrong encoded seat count' }
         # This is the actual encoder method which threw "more than 4 seats".

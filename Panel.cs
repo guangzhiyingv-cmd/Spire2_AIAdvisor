@@ -5,6 +5,38 @@ using MegaCrit.Sts2.Core.Localization.Fonts;
 
 namespace AlphaDefectAdvisor;
 
+// Retain transient failures after a successful retry. No reports leave the device.
+internal static class RecentErrors
+{
+    internal sealed record Entry(string Summary, string Original, bool NeedsFeedback);
+    static readonly List<Entry> entries = new();
+    internal static void Remember(ModelDiagnostic error) =>
+        Remember(new Entry(error.Stage+"  "+error.Problem+"\n"+error.Remedy,error.Original,error.NeedsFeedback));
+
+    static void Remember(Entry entry)
+    {
+        lock(entries) {
+            entries.RemoveAll(e=>e.Original==entry.Original);
+            entries.Insert(0,entry);
+            if (entries.Count > 8) entries.RemoveAt(8);
+        }
+    }
+    internal static Entry[] Read() { lock(entries) return entries.ToArray(); }
+    internal static void Record(string feature, string action, Exception ex)
+    {
+        var cause=ex.GetBaseException();
+        bool feedback=cause is not (UnauthorizedAccessException or FileNotFoundException or
+            DirectoryNotFoundException or InvalidDataException or System.Text.Json.JsonException or
+            System.Net.Http.HttpRequestException) && (cause.HResult & 0xffff) is not (39 or 112);
+        string summary=feature+"\n"+action;
+        // Optional features can fail on worker threads, before localization is available.
+        if(feedback) summary+="\n请复制完整报错，附上触发步骤反馈给作者。\nPlease send the full error and steps to reproduce it.";
+        string text=$"AlphaDefectAdvisor {AdvisorPanel.ModVersion.Value}  {summary}\n{ex}";
+        Remember(new Entry(summary,text,feedback));
+        GD.PushWarning("[AlphaDefectAdvisor] "+ModelDiagnostic.Redact(text));
+    }
+}
+
 internal sealed partial class AdvisorInputLayer : CanvasLayer
 {
     static readonly StringName InputCallback = nameof(_Input);
@@ -40,12 +72,16 @@ internal sealed class AdvisorPanel
     readonly Button fold;
     readonly Button copyError = new() { Name = "CopyModelError", Visible = false,
         FocusMode = Control.FocusModeEnum.None, MouseFilter = Control.MouseFilterEnum.Stop };
+    readonly Button detailsError = new() { Name = "ShowFullError", Visible = false,
+        FocusMode = Control.FocusModeEnum.None, MouseFilter = Control.MouseFilterEnum.Stop };
+    bool expandedError;
+    string diagnosticTitle = "";
     WorkerModel? errorModel;
     Exception? errorSource;
     ModelDiagnostic? diagnostic;
     bool diagnosticChinese;
     int copySequence;
-    static readonly Lazy<string> ModVersion = new(() => {
+    internal static readonly Lazy<string> ModVersion = new(() => {
         try {
             using var json = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllText(
                 System.IO.Path.Combine(RuntimeFiles.Mod, "AlphaDefectAdvisor.json")));
@@ -107,6 +143,9 @@ internal sealed class AdvisorPanel
         panel.AddChild(copyError);
         copyError.AddThemeFontSizeOverride("font_size", 17);
         copyError.Pressed += CopyReport;
+        panel.AddChild(detailsError);
+        detailsError.AddThemeFontSizeOverride("font_size",17);
+        detailsError.Pressed += () => { expandedError = !expandedError; RenderDiagnostic(); };
         fold.Pressed += () => {
             compact = !compact;
             fold.Text = compact ? "+" : "−";
@@ -198,10 +237,12 @@ internal sealed class AdvisorPanel
         if (cardPause.Visible)
             header = Place(cardPause, header + 2, Math.Max(1,width - Margin*2), Margin) + 6;
         scroll.Visible = !compact;
-        copyError.Visible = !compact && diagnostic != null;
+        detailsError.Visible = copyError.Visible = !compact && diagnostic != null;
         if (copyError.Visible) {
             copyError.Position = new(Margin, header);
-            copyError.Size = new(Math.Min(196, width - 2 * Margin), 36);
+            copyError.Size = new(Math.Min(196, (width - 2 * Margin - 8)/2), 36);
+            detailsError.Position = new(Margin+copyError.Size.X+8,header);
+            detailsError.Size = copyError.Size;
             header += copyError.Size.Y + 8;
         }
         float height = header;
@@ -400,7 +441,7 @@ internal sealed class AdvisorPanel
         mainMetrics.Localize();
         workerMetrics.Localize();
         var labels = new[]{context,best,others,pace,cardPause,saveWarning}.Concat(mainMetrics.Labels).Concat(workerMetrics.Labels).ToArray();
-        foreach (var control in labels.Cast<Control>().Append(fold).Append(copyError)) {
+        foreach (var control in labels.Cast<Control>().Append(fold).Append(copyError).Append(detailsError)) {
             control.RemoveThemeFontOverride("font");
             control.ApplyLocaleFontSubstitution(FontType.Regular, "font");
         }
@@ -422,6 +463,7 @@ internal sealed class AdvisorPanel
     {
         if (diagnostic != null) {
             diagnostic = null;
+            expandedError = false;
             errorSource = null;
             errorModel = null;
             displayed = null;
@@ -432,12 +474,41 @@ internal sealed class AdvisorPanel
 
     internal bool Retrying(WorkerModel model) => errorModel == model;
 
+    internal string? ShowScreenError(string title, Exception ex, string stage)
+    {
+        string game = MegaCrit.Sts2.Core.Debug.ReleaseInfoManager.Instance.ReleaseInfo?.Version ?? "?";
+        var result = ModelDiagnostic.Create(ex,stage,"UI","Advisor",game,ModVersion.Value,Ui.Chinese);
+        if (errorModel == null && diagnostic == result && diagnosticTitle == title) return null;
+        if (diagnostic == null || diagnostic.Problem != result.Problem || diagnostic.NeedsFeedback != result.NeedsFeedback)
+            expandedError = result.NeedsFeedback;
+        errorModel = null;
+        errorSource = null;
+        diagnosticTitle = title;
+        diagnostic = result;
+        RecentErrors.Remember(result);
+        copySequence++;
+        ResetCopyButton();
+        RenderDiagnostic();
+        return result.Report;
+    }
+
+    void RenderDiagnostic()
+    {
+        if (diagnostic == null) return;
+        detailsError.Text = expandedError ? Ui.T("收起详情","Hide details") : Ui.T("完整报错","Full error");
+        string status=diagnostic.NeedsFeedback ? Ui.T("需要反馈","Please report") : Ui.T("需要操作","Action needed");
+        ShowText(status+"  "+diagnosticTitle,diagnostic.Problem,expandedError ? diagnostic.Original : diagnostic.Remedy);
+    }
+
     internal string? ShowModelError(WorkerModel model, Exception ex, string stage)
     {
         if (errorModel == model && errorSource == ex && diagnosticChinese == Ui.Chinese) return null;
         string game = MegaCrit.Sts2.Core.Debug.ReleaseInfoManager.Instance.ReleaseInfo?.Version ?? "?";
         var result = ModelDiagnostic.Create(ex, stage, model.Character, model.Family, game, ModVersion.Value, Ui.Chinese);
         if (diagnostic != result || errorModel != model) {
+            if (diagnostic == null || diagnostic.Problem != result.Problem || diagnostic.NeedsFeedback != result.NeedsFeedback)
+                expandedError = result.NeedsFeedback;
+            RecentErrors.Remember(result);
             copySequence++;
             ResetCopyButton();
         }
@@ -445,7 +516,8 @@ internal sealed class AdvisorPanel
         errorSource = ex;
         diagnosticChinese = Ui.Chinese;
         diagnostic = result;
-        ShowText(result.Stage + Ui.T("失败 · 自动重试中", " failed · retrying"), result.Problem, result.Remedy);
+        diagnosticTitle = result.Stage;
+        RenderDiagnostic();
         return result.Report;
     }
 

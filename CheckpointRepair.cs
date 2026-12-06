@@ -104,7 +104,7 @@ internal static class CheckpointRepair
             h.Patch(AccessTools.Method(type,"DeleteFile",[typeof(string)]),prefix:Hook(nameof(Deleting)));
             h.Patch(AccessTools.Method(type,"WriteFileAsync",signature),prefix:Hook(nameof(Begin)),postfix:Hook(nameof(After)));
             h.Patch(AccessTools.Method(type,"WriteFile",signature),prefix:Hook(nameof(Begin)),finalizer:Hook(nameof(AfterSync)));
-        } catch(Exception ex) { GD.PushWarning("[Advisor save] Cannot install local verification: "+ex);return; }
+        } catch(Exception ex) { RecentErrors.Record("存档校验初始化","请核对游戏版本。保留存档和备份，检查同步状态。",ex);return; }
         try {
             // Only native continue checks and run deserialization may see the
             // substitute. Cloud sync, deletes and backup rotation see real files.
@@ -115,7 +115,7 @@ internal static class CheckpointRepair
             h.Patch(AccessTools.Method(type,"ReadFile",[typeof(string)]),prefix:Hook(nameof(Read)));
             nativeReads=true;
             Log("Native continue recovery installed");
-        } catch(Exception ex) { GD.PushWarning("[Advisor save] Native fallback unavailable: "+ex); }
+        } catch(Exception ex) { RecentErrors.Record("存档恢复初始化","请保留存档和备份，核对游戏版本。",ex); }
     }
 
     static void EnterLoad(out int __state) { __state=loading++; }
@@ -282,7 +282,7 @@ internal static class CheckpointRepair
             string copy=Path.Combine(dir,$"{Path.GetFileNameWithoutExtension(path)}-a{act+1}-n{count}-{digest[..12]}.save");
             if(!File.Exists(copy)) CheckpointFiles.WriteNew(copy,bytes);
             if(File.ReadAllBytes(copy).AsSpan().SequenceEqual(bytes)) return copy;
-        } catch(Exception ex) { GD.PushWarning("[Advisor save] recovery copy: "+ex.Message); }
+        } catch(Exception ex) { RecentErrors.Record("存档保护副本","请检查磁盘空间和同步状态，保留原存档及备份。",ex); }
         return null;
     }
 }

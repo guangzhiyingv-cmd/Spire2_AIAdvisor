@@ -56,5 +56,5 @@ def restore(archive, dest):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("archive", type=Path, help="3.0.0 Beta installer ZIP (Windows or Mac)")
+    parser.add_argument("archive", type=Path, help="Six-character Beta installer ZIP with matching weights (Windows or Mac)")
     restore(parser.parse_args().archive, Path(__file__).resolve().parents[1] / "spirenet/models")

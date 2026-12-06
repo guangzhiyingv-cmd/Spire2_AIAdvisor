@@ -7,6 +7,7 @@
     <BaseLibPath Condition="'$(BaseLibPath)' == ''">$(GameDir)/../../../workshop/content/2868840/3737335127/BaseLib/BaseLib.dll</BaseLibPath>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="spirenet/models/SHA256SUMS" LogicalName="SpireNet.SHA256SUMS" />
     <Compile Remove="distribution/workshop/**/*.cs" />
     <Reference Include="sts2;GodotSharp;0Harmony"><HintPath>$(GameDir)/%(Identity).dll</HintPath><Private>false</Private></Reference>
     <Reference Include="BaseLib"><HintPath>$(BaseLibPath)</HintPath><Private>false</Private></Reference>

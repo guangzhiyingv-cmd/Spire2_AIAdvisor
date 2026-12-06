@@ -116,7 +116,7 @@ internal sealed partial class AdvisorSettings
     internal static async void CheckInstalled()
     {
         try { await LegacyModels.InitializeAsync(); }
-        catch (Exception ex) { GD.PushWarning("[AI决策学习] " + ex.GetBaseException().Message); }
+        catch (Exception ex) { RecentErrors.Record("可选模型扫描","可先使用 SpireNet。检查模型目录和磁盘空间后重启。",ex); }
         finally { Scanning = false; AvailabilityChanged?.Invoke(); }
     }
 
@@ -166,7 +166,10 @@ internal sealed partial class AdvisorSettings
             if (Current()) SetSelection(config, ModelFamily.AlphaDefect);
         } catch (OperationCanceledException) when (transfer.Cancellation.IsCancellationRequested) {
         } catch (Exception ex) {
-            if (Current()) Errors[role] = ex.GetBaseException().Message;
+            if (Current()) {
+                RecentErrors.Record(role+" 可选模型下载","检查网络、磁盘空间后重新选择该模型，也可以切回 SpireNet。",ex);
+                Errors[role] = Ui.T("请检查网络和磁盘后重试，或切回 SpireNet。仍失败请反馈设置中的「最近报错」。","Check network and disk space, or use SpireNet. See Recent errors.");
+            }
         } finally {
             if (Current()) Transfers.Remove(role);
             transfer.Cancellation.Dispose();

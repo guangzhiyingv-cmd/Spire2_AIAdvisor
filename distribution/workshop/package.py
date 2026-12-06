@@ -26,7 +26,13 @@ def package(installers, adapters, loader, output):
         with zipfile.ZipFile(installer) as archive:
             prefix = "安装资源/"
             index = json.loads(archive.read(prefix + "清单.json"))
-            manifest = json.loads(archive.read(prefix + MOD + "/" + MOD + ".json"))
+            manifest_path = prefix + MOD + "/" + MOD + ".json"
+            if manifest_path + ".install" in archive.namelist():
+                manifest_path += ".install"
+            raw_manifest = archive.read(manifest_path)
+            if hashlib.sha256(raw_manifest).hexdigest() != index["Files"][MOD][MOD + ".json"]:
+                raise ValueError(f"Manifest checksum mismatch in {installer}")
+            manifest = json.loads(raw_manifest)
             version = manifest["min_game_version"]
             if version not in VERSIONS or manifest["version"] != index["Version"]:
                 raise ValueError(f"Unexpected manifest in {installer}")
@@ -56,8 +62,20 @@ def package(installers, adapters, loader, output):
                     continue
                 dest = output / name
                 dest.parent.mkdir(exist_ok=True, parents=True)
-                with archive.open(prefix + MOD + "/" + name) as src, dest.open("xb") as dst:
-                    shutil.copyfileobj(src, dst)
+                member = prefix + MOD + "/" + name
+                if name.endswith(".pt") and member + ".planes" in archive.namelist():
+                    with archive.open(member + ".planes") as src, dest.open("xb") as dst:
+                        while block := src.read(1 << 20):
+                            raw = bytearray(len(block))
+                            start = 0
+                            for lane in range(4):
+                                end = start + len(range(lane, len(block), 4))
+                                raw[lane::4] = block[start:end]
+                                start = end
+                            dst.write(raw)
+                else:
+                    with archive.open(member) as src, dest.open("xb") as dst:
+                        shutil.copyfileobj(src, dst)
                 if sha256(dest) != digest:
                     raise ValueError(f"Checksum mismatch for {name}")
                 hashes[name] = digest

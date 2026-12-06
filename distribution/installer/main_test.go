@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -21,7 +22,7 @@ func TestCacheAccess(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, folder := range []string{cache, join(cache, "models", "AlphaDefect")} {
+	for _, folder := range []string{cache, join(cache, "models", "SpireNet"), join(cache, "models", "AlphaDefect")} {
 		left, err := filepath.Glob(join(folder, ".advisor-access-*"))
 		if err != nil || len(left) != 0 {
 			t.Fatalf("cache probes remain: %v, %v", left, err)
@@ -140,7 +141,7 @@ func TestRetireOnlyOfficialFiles(t *testing.T) {
 		if err := os.WriteFile(join(dst, rel), []byte(data), 0644); err != nil {
 			t.Fatal(err)
 		}
-		if err := updateMod(dir, join(dir, "resource"), advisor, files{advisor + ".json": fmt.Sprintf("%x", sha256.Sum256([]byte(`{"id":"AlphaDefectAdvisor"}`)))}, true); err != nil {
+		if err := updateMod(dir, join(dir, "resource"), advisor, files{advisor + ".json": fmt.Sprintf("%x", sha256.Sum256([]byte(`{"id":"AlphaDefectAdvisor"}`)))}, true, nil); err != nil {
 			t.Fatal(err)
 		}
 		kept, err := os.ReadFile(join(dst, rel))
@@ -195,6 +196,32 @@ func TestRuntimeUpgrade(t *testing.T) {
 		})
 	}
 }
+
+// Exercise the exact installer download and signature checks without executing
+// the redistributable or changing the machine's installed runtime.
+func TestLiveMicrosoftDownload(t *testing.T) {
+	if runtime.GOOS != "windows" || os.Getenv("ADVISOR_TEST_DOWNLOAD_VC") != "1" {
+		t.Skip("optional live Microsoft download")
+	}
+	old, err := inspectVC("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := join(t.TempDir(), "vc_redist.x64.exe")
+	if err := downloadVC(path); err != nil {
+		t.Fatal(err)
+	}
+	version, err := inspectVC(path)
+	if err != nil || !vcAtLeast(version, vcBaseline) {
+		t.Fatalf("Microsoft signature/version check: %q %v", version, err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("installed %s, Microsoft signed download %s (%d bytes)", old, version, info.Size())
+}
+
 func TestInstalledMetadata(t *testing.T) {
 	path := os.Getenv("ADVISOR_TEST_SIGNED_VC")
 	if path == "" {
@@ -211,6 +238,218 @@ func TestInstalledMetadata(t *testing.T) {
 	t.Log("installed", old, "signed candidate", latest)
 	if !vcAtLeast(latest, vcBaseline) {
 		t.Fatal(latest)
+	}
+}
+
+func TestRequiredWeights(t *testing.T) {
+	owned := files{modelDir + "SHA256SUMS": "present"}
+	for _, line := range strings.Split(strings.TrimSpace(modelCatalog), "\n") {
+		fields := strings.Fields(line)
+		owned[modelDir+fields[1]] = fields[0]
+	}
+	beta, err := requiredWeights("0.114.0", owned)
+	if err != nil || len(beta) != 6 {
+		t.Fatalf("beta: %v %v", beta, err)
+	}
+	for _, w := range beta {
+		if w.role == "愚者" {
+			delete(owned, modelDir+w.name)
+		}
+	}
+	if _, err := requiredWeights("0.114.0", owned); err == nil {
+		t.Fatal("beta accepted missing Fool")
+	}
+	stable, err := requiredWeights("0.111.1", owned)
+	if err != nil || len(stable) != 5 {
+		t.Fatalf("stable: %v %v", stable, err)
+	}
+	owned[modelDir+stable[0].name] = "wrong"
+	if _, err := requiredWeights("0.111.1", owned); err == nil {
+		t.Fatal("accepted an altered package index")
+	}
+}
+
+func TestWeightReadback(t *testing.T) {
+	dir := t.TempDir()
+	hash := fmt.Sprintf("%x", sha256.Sum256([]byte("model")))
+	expected := []weight{{"静默猎手", "SILENT-test.pt", hash}}
+	row := hash + "  SILENT-test.pt\r\n"
+	catalog := join(dir, modelDir, "SHA256SUMS")
+	path := join(dir, modelDir, expected[0].name)
+	put(t, catalog, row)
+	if verifyWeights(dir, expected) == nil {
+		t.Fatal("missing file accepted")
+	}
+	put(t, path, "model")
+	if err := verifyWeights(dir, expected); err != nil {
+		t.Fatal(err)
+	}
+	put(t, path, "xxxxx")
+	if verifyWeights(dir, expected) == nil {
+		t.Fatal("same-size corruption accepted")
+	}
+	put(t, path, "model")
+	for _, bad := range []string{"", row + row, "wrong  SILENT-test.pt", row + "extra  other.pt"} {
+		put(t, catalog, bad)
+		if verifyWeights(dir, expected) == nil {
+			t.Fatalf("accepted invalid catalog %q", bad)
+		}
+	}
+}
+
+func TestWeightFailureKeepsExistingAdvisor(t *testing.T) {
+	game, resources := t.TempDir(), t.TempDir()
+	old := join(game, "mods", advisor, advisor+".json")
+	const original = `{"id":"AlphaDefectAdvisor","version":"3.0.0"}`
+	put(t, old, original)
+	owned := files{}
+	for rel, content := range map[string]string{
+		advisor + ".json":           `{"id":"AlphaDefectAdvisor","version":"3.0.1"}`,
+		modelDir + "SHA256SUMS":     "wrong  SILENT-test.pt",
+		modelDir + "SILENT-test.pt": "model",
+	} {
+		put(t, join(resources, advisor, rel), content)
+		owned[rel] = fmt.Sprintf("%x", sha256.Sum256([]byte(content)))
+	}
+	// Every streaming checksum passes. The independent catalog check must still
+	// reject the staged installation before the old directory is renamed.
+	expected := []weight{{"静默猎手", "SILENT-test.pt", owned[modelDir+"SILENT-test.pt"]}}
+	err := updateMod(game, resources, advisor, owned, true, expected)
+	if err == nil || !strings.Contains(err.Error(), "静默猎手") {
+		t.Fatalf("expected role-specific failure, got %v", err)
+	}
+	if data, err := os.ReadFile(old); err != nil || string(data) != original {
+		t.Fatal("existing installation changed")
+	}
+}
+
+func TestRecoverTrustedIndexAndManifest(t *testing.T) {
+	oldIndex, oldBackups := embeddedPackage, backups
+	defer func() { embeddedPackage, backups = oldIndex, oldBackups }()
+	dir := t.TempDir()
+	rel := modelDir + "SHA256SUMS"
+	const content = "original catalog"
+	sum := fmt.Sprintf("%x", sha256.Sum256([]byte(content)))
+	index := bundle{GameVersion: "0.114.0", Files: map[string]files{advisor: {rel: sum}}}
+	raw, _ := json.Marshal(map[string]any{"Index": index, "Backups": map[string]string{advisor + "/" + rel: content}})
+	embeddedPackage = string(raw)
+	for _, bad := range []string{"", "{", `{"GameVersion":"wrong"}`} {
+		if bad != "" {
+			put(t, join(dir, "清单.json"), bad)
+		}
+		got, err := loadPackage(dir)
+		if err != nil || got.GameVersion != index.GameVersion {
+			t.Fatal("untrusted index", err)
+		}
+		dst := join(dir, "stage", rel)
+		put(t, dst, "damaged")
+		if err := restoreFile("", dst, advisor, rel, sum, nil, nil, errors.New("bad catalog")); err != nil {
+			t.Fatal(err)
+		}
+		if actual, _ := fileHash(dst); actual != sum {
+			t.Fatal("catalog not restored")
+		}
+	}
+}
+
+func TestRecoverModelSources(t *testing.T) {
+	oldFetch, oldAllowed := fetchWeight, allowModelDownload
+	defer func() { fetchWeight, allowModelDownload = oldFetch, oldAllowed }()
+	dir := t.TempDir()
+	const name = "SILENT-fixture.pt"
+	rel := modelDir + name
+	const good = "verified bytes"
+	hash := fmt.Sprintf("%x", sha256.Sum256([]byte(good)))
+	expected := []weight{{"静默猎手", name, hash}}
+	dst := join(dir, "stage", rel)
+	src := join(dir, "old", rel)
+	downloads := 0
+	content := good
+	fetchWeight = func(n, p string) error {
+		if n != name {
+			t.Fatal(n)
+		}
+		downloads++
+		return os.WriteFile(p, []byte(content), 0600)
+	}
+	repair := func() error {
+		return restoreFile("", dst, advisor, rel, hash, []string{join(dir, "old")}, expected, errors.New("missing original"))
+	}
+	allowModelDownload = true
+	put(t, src, good)
+	if err := repair(); err != nil || downloads != 0 {
+		t.Fatal("old copy not reused", err)
+	}
+	put(t, src, "damaged")
+	cache := join(dir, "cache")
+	t.Setenv("APPDATA", cache)
+	t.Setenv("XDG_CONFIG_HOME", cache)
+	cacheFile := join(modelCaches()[0], "models", "SpireNet", name)
+	if strings.HasPrefix(cacheFile, dir+string(os.PathSeparator)) {
+		put(t, cacheFile, good)
+		if err := repair(); err != nil || downloads != 0 {
+			t.Fatal("cache not reused", err)
+		}
+		put(t, cacheFile, "damaged")
+	}
+	if err := repair(); err != nil || downloads != 1 {
+		t.Fatal("verified download", err)
+	}
+	content = "wrong download"
+	err := repair()
+	if err == nil || !strings.Contains(err.Error(), "missing original") || !strings.Contains(err.Error(), "SHA-256") {
+		t.Fatal("bad download or lost causes", err)
+	}
+	allowModelDownload = false
+	if repair() == nil || downloads != 2 {
+		t.Fatal("download without consent")
+	}
+}
+
+// Point both variables at extracted 安装资源 directories from matching
+// releases. Exercise a real upgrade without Steam discovery or system changes.
+func TestPreviousPackageUpgrade(t *testing.T) {
+	old, next := os.Getenv("ADVISOR_TEST_PREVIOUS_PACKAGE"), os.Getenv("ADVISOR_TEST_PACKAGE")
+	if old == "" || next == "" {
+		t.Skip("optional two-release upgrade test")
+	}
+	game := t.TempDir()
+	dir := join(game, "mods", advisor)
+	settings := join(dir, "settings.json")
+	var previous bundle
+	for i, resources := range []string{old, next} {
+		var b bundle
+		if err := readJSON(join(resources, "清单.json"), &b); err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			previous = b
+			if err := updateMod(game, resources, base, b.Files[base], true, nil); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			if previous.GameVersion != b.GameVersion || previous.Platform != b.Platform || previous.Version == b.Version {
+				t.Fatal("expected two versions for the same game branch and platform")
+			}
+			put(t, settings, `{"keep":true}`)
+		}
+		weights, err := requiredWeights(b.GameVersion, b.Files[advisor])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := updateMod(game, resources, advisor, b.Files[advisor], true, weights); err != nil {
+			t.Fatal(err)
+		}
+		for id, files := range b.Files {
+			for name, want := range files {
+				if got, err := fileHash(join(game, "mods", id, name)); err != nil || got != want {
+					t.Fatal(b.Version, id, name, err)
+				}
+			}
+		}
+	}
+	if data, err := os.ReadFile(settings); err != nil || string(data) != `{"keep":true}` {
+		t.Fatal("upgrade lost settings", err)
 	}
 }
 
@@ -236,7 +475,15 @@ func TestPackagedInstall(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, id := range []string{base, advisor} {
-		if err := updateMod(game, dir, id, index.Files[id], true); err != nil {
+		var weights []weight
+		if id == advisor {
+			var err error
+			weights, err = requiredWeights(index.GameVersion, index.Files[id])
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := updateMod(game, dir, id, index.Files[id], true, weights); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -283,6 +530,96 @@ func put(t *testing.T, path, value string) {
 	}
 }
 
+func TestChecklistAndRemedies(t *testing.T) {
+	previous := scanner
+	defer func() { scanner = previous }()
+	scanner = bufio.NewScanner(strings.NewReader("\n"))
+	if bin, err := selectGame(nil); bin != "" || err != nil {
+		t.Fatal("cancel must not raise an error")
+	}
+	old := attempts
+	defer func() { attempts = old }()
+	attempts = nil
+	game := t.TempDir()
+	res := join(game, "包", "安装资源")
+	put(t, join(res, advisor, modelDir, "test.pt.planes"), "packed")
+	inspectResources(game, res, bundle{Platform: "windows", GameVersion: "0.114.0"}, []weight{{"IRONCLAD", "test.pt", "unused"}, {"SILENT", "missing.pt", "unused"}}, true)
+	log := strings.Join(attempts, "\n")
+	for _, want := range []string{join(res, advisor, modelDir), join(game, "mods", advisor, modelDir), "[待还原校验] IRONCLAD  test.pt.planes", "[待恢复] SILENT", "worker.py", "runtime.pack"} {
+		if !strings.Contains(log, want) {
+			t.Fatalf("checklist missing %q", want)
+		}
+	}
+	for _, err := range []error{os.ErrPermission, errors.New("游戏仍在运行"), errors.New("权重 自动恢复未完成"), errors.New("VC++"), errors.New("no space left on device")} {
+		if remedy(err) == "" {
+			t.Errorf("missing instructions for %v", err)
+		}
+	}
+	if remedy(errors.New("unexpected internal error")) != "" {
+		t.Error("unknown failures must ask for feedback")
+	}
+}
+
+func TestFailureOutput(t *testing.T) {
+	dir := t.TempDir()
+	for _, key := range []string{"TMP", "TEMP", "TMPDIR"} {
+		t.Setenv(key, dir)
+	}
+	for _, tc := range []struct {
+		message, status string
+		expanded        bool
+	}{
+		{"权重校验失败\nEND_TRACE", "[需要操作]", false},
+		{"unknown\nEND_TRACE", "[需要反馈]", true},
+	} {
+		out, err := os.CreateTemp(dir, "stderr-")
+		if err != nil {
+			t.Fatal(err)
+		}
+		func() {
+			old := os.Stderr
+			defer func() { os.Stderr = old; out.Close() }()
+			os.Stderr = out
+			reportFailure(errors.New(tc.message))
+		}()
+		raw, err := os.ReadFile(out.Name())
+		line := string(raw)
+		if err != nil || !strings.Contains(line, tc.status) || strings.Contains(line, "END_TRACE") != tc.expanded {
+			t.Fatalf("wrong console output %s", line)
+		}
+		_, file, ok := strings.Cut(line, "检测清单和完整错误已保存到 ")
+		report, err := os.ReadFile(strings.TrimSpace(file))
+		if !ok || err != nil || !strings.Contains(string(report), tc.message) || !strings.Contains(string(report), tc.status) {
+			t.Fatalf("incomplete report %s", report)
+		}
+	}
+}
+
+func TestDetectNestedCopies(t *testing.T) {
+	old := attempts
+	defer func() { attempts = old }()
+	game := t.TempDir()
+	dst := join(game, "mods", advisor)
+	res := join(game, "mods", "旧包", "安装资源")
+	file := join(res, advisor, advisor+".json")
+	const manifest = `{"id":"AlphaDefectAdvisor"}`
+	put(t, join(dst, advisor+".json"), manifest)
+	put(t, file+".install", manifest)
+	if e := inspectLocations(game, res, nil); e != nil {
+		t.Fatal(e)
+	}
+	if e := inspectLocations(game, join(dst, "安装资源"), nil); e == nil || remedy(e) == "" {
+		t.Fatal("would replace installer source")
+	}
+	put(t, file, manifest)
+	if e := inspectLocations(game, res, nil); e == nil || !strings.Contains(e.Error(), res) || remedy(e) == "" {
+		t.Fatal("missed active nested copy")
+	}
+	if !regular(file) {
+		t.Fatal("inspection modified the download")
+	}
+}
+
 func TestBranchAndDuplicateUpgrade(t *testing.T) {
 	game := t.TempDir()
 	mods := join(game, "mods")
@@ -302,12 +639,12 @@ func TestBranchAndDuplicateUpgrade(t *testing.T) {
 	put(t, join(other, manifest), `{"id":"SpireAdvisor"}`)
 	put(t, join(res, advisor, manifest), id)
 	owned := files{manifest: "bad"}
-	if updateMod(game, res, advisor, owned, true) == nil || !regular(join(old, manifest)) || !regular(join(dst, manifest)) {
+	if updateMod(game, res, advisor, owned, true, nil) == nil || !regular(join(old, manifest)) || !regular(join(dst, manifest)) {
 		t.Fatal("bad payload changed existing installs")
 	}
 	owned[manifest] = fmt.Sprintf("%x", sha256.Sum256([]byte(id)))
 	for _, install := range []bool{true, true, false} {
-		if err := updateMod(game, res, advisor, owned, install); err != nil {
+		if err := updateMod(game, res, advisor, owned, install, nil); err != nil {
 			t.Fatal(err)
 		}
 		if regular(join(dst, manifest)) != install || regular(join(old, manifest)) || regular(join(dst, "runtime-osx-arm64.pack")) || regular(join(dst, advisor+"-0.114.0.bin")) || regular(join(dst, "old.py")) {

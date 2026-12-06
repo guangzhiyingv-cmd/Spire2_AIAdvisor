@@ -52,8 +52,8 @@ internal static class RuntimeFiles
     {
         internal IEnumerable<string> DeniedRoots {
             get {
-                if (CacheConsent.Denied(first)) yield return primary;
-                if (CacheConsent.Denied(InnerException!)) yield return fallback;
+                if (CacheConsent.Denied(first.GetBaseException())) yield return primary;
+                if (CacheConsent.Denied(InnerException!.GetBaseException())) yield return fallback;
             }
         }
     }
@@ -65,8 +65,8 @@ internal static class RuntimeFiles
         catch(AbandonedMutexException) { }
         try {
             foreach(string root in new[]{primary,fallback})
-                foreach(string name in new[]{digest,digest+".repair"})
-                    if(Complete(Path.Combine(root,name))) return Path.Combine(root,name);
+                foreach(string path in Slots(root,digest))
+                    if(Complete(path)) return path;
             // Verify the same open file once, even if the first cache is unwritable.
             using var stream=File.OpenRead(archive+".pack");
             RuntimeArchive.Verify(stream,digest);
@@ -79,21 +79,40 @@ internal static class RuntimeFiles
         } finally { mutex.ReleaseMutex(); }
     }
 
+    // Older runtimes can still be in use by a worker. Leave even incomplete slots alone.
+    static IEnumerable<string> Slots(string root,string digest)
+    {
+        yield return Path.Combine(root,digest);
+        yield return Path.Combine(root,digest+".repair");
+        string[] repairs;
+        try { repairs=Directory.GetDirectories(root,digest+".repair-*"); }
+        catch(Exception e) when(e is IOException or UnauthorizedAccessException) { yield break; }
+        foreach(string path in repairs)
+            if(Guid.TryParseExact(Path.GetFileName(path).Substring(digest.Length+8),"N",out _)) yield return path;
+    }
+
     static string Install(string root,Stream stream,string digest)
     {
         Directory.CreateDirectory(root);
         string target=Path.Combine(root,digest);
         if(Complete(target)) return target;
         if(Directory.Exists(target)||File.Exists(target)) target+=".repair";
-        if(Complete(target)) return target;
+        if(Directory.Exists(target)||File.Exists(target)) target+="-"+Guid.NewGuid().ToString("N");
         // Never touch another process's staging directory, including legacy digest.partial.
         string tmp=Path.Combine(root,"unpack-"+Guid.NewGuid().ToString("N"));
+        string operation="runtime unpack";
         try {
             RuntimeArchive.Extract(stream,tmp);
             if(!Complete(tmp)) throw new InvalidDataException("Incomplete runtime after extraction");
-            if(Directory.Exists(target)) Directory.Move(target,target+".incomplete-"+Guid.NewGuid().ToString("N"));
-            Directory.Move(tmp,target);
+            operation="runtime rename";
+            try { Directory.Move(tmp,target); }
+            catch(Exception e) when(e is IOException or UnauthorizedAccessException) {
+                target=Path.Combine(root,digest+".repair-"+Guid.NewGuid().ToString("N"));
+                Directory.Move(tmp,target);
+            }
             return target;
+        } catch(Exception e) when(e is IOException or UnauthorizedAccessException) {
+            throw new IOException(operation+" failed: "+e.Message,e);
         } finally {
             // Only this invocation's GUID directory may be cleaned up. Preserve the original exception.
             try { if(Directory.Exists(tmp)) Directory.Delete(tmp,true); } catch(Exception ex) { Console.Error.WriteLine(ex.Message); }

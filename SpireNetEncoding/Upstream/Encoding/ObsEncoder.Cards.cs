@@ -619,11 +619,14 @@ public sealed partial class ObsEncoder
                     EncodeEnchantPreview(options[i], sel.Enchantment, sel.EnchantmentAmount, _choiceRow[i], seat);
                 }
             }
-            else if (sel.Kind == CardSelectKind.DeckTransform && sel.CardToTransformation != null)
+            else if (sel.Kind == CardSelectKind.DeckTransform && sel.DetachedTransformPreview != null)
             {
                 for (int i = 0; i < options.Count; i++)
                 {
-                    EncodeTransformPreview(options[i], sel.CardToTransformation, _choiceRow[i], seat);
+                    var card = options[i];
+                    if (card.IsTransformable && sel.DetachedTransformPreview(card) is { } preview &&
+                        !ReferenceEquals(preview, card) && preview.CardScope == null)
+                        EncodeTransformPreview(preview, _choiceRow[i], seat);
                 }
             }
         }
@@ -759,39 +762,13 @@ public sealed partial class ObsEncoder
         }
     }
 
-    /// <summary>
-    /// Deterministic DECK_TRANSFORM preview (e.g. Claws -> Maul): invokes the caller-supplied CardTransformation factory
-    /// and emits a Zone.Preview row only when Replacement is deterministic (non-null; never draws RNG).
-    /// </summary>
-    private void EncodeTransformPreview(CardModel card, Func<CardModel, CardTransformation> factory, int linkRow, int seat)
+    private void EncodeTransformPreview(CardModel rep, int linkRow, int seat)
     {
-        if (!card.IsTransformable)
-        {
-            return;
-        }
-        CardTransformation tr = factory(card);
-        CardModel? rep = tr.Replacement;
-        if (rep == null)
-        {
-            return;
-        }
-        try
-        {
-            int pr = EncodeCardRow(rep, Zone.Preview, seat, -1, 1, CardPreviewMode.Normal, unpowered: false, linkRow, aux: -1, selCount: 0);
-            if (Options.PublicInputsV2)
-            {
-                RecordSingleCardRowExtra(rep, Zone.Preview, pr);
-            }
-            _hasUpgradePreview = true;
-            Stats.UpgradePreviews++;
-        }
-        finally
-        {
-            if (rep.CardScope != null && !ReferenceEquals(rep, card))
-            {
-                rep.CardScope.RemoveCard(rep);
-            }
-        }
+        int pr = EncodeCardRow(rep, Zone.Preview, seat, -1, 1, CardPreviewMode.Normal, unpowered: false, linkRow, aux: -1, selCount: 0);
+        if (Options.PublicInputsV2)
+            RecordSingleCardRowExtra(rep, Zone.Preview, pr);
+        _hasUpgradePreview = true;
+        Stats.UpgradePreviews++;
     }
 
     // =====================================================================================================

@@ -132,6 +132,10 @@ internal sealed class RunPilot
             return true;
         }
         switch (screen) {
+            // Pandora's Box and similar events show the completed changes in
+            // a read-only capstone. Only acknowledge that specific result page.
+            case NSimpleCardsViewScreen results when Active:
+                return Click(results.GetNodeOrNull<NButton>("ConfirmButton"));
             case NMerchantRoom shop when !shop.Inventory.IsOpen:
                 Click(ReferenceEquals(shop.Inventory, leavingShop) ? shop.ProceedButton : shop.MerchantButton);
                 return true;

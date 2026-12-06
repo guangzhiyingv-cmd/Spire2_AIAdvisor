@@ -10,6 +10,7 @@ using MegaCrit.Sts2.Core.Events;
 using MegaCrit.Sts2.Core.Events.Custom.CrystalSphereEvent;
 using MegaCrit.Sts2.Core.Map;
 using MegaCrit.Sts2.Core.Models;
+using MegaCrit.Sts2.Core.Models.Relics;
 using MegaCrit.Sts2.Core.Nodes.Screens.CardSelection;
 using MegaCrit.Sts2.Core.Nodes.Screens.ScreenContext;
 using MegaCrit.Sts2.Core.Nodes.Screens.Shops;
@@ -58,7 +59,14 @@ internal static class SpireNetObservation
         encoder.Options.ViewSeat = encoder.Options.ViewMode == 1 ? seat : -1;
         episode.Counters.Refresh(run);
         var screen = ActiveScreenContext.Instance.GetCurrentScreen();
-        var ordinals = new Dictionary<CardModel, int>();
+        if (decision.Kind == S.DecisionKind.CardSelect) {
+            var snapshot = Screens.SelectionOf(decision);
+            if (snapshot == null || !ReferenceEquals(snapshot.Screen,screen) || view.Selecting == null ||
+                !snapshot.Options.SequenceEqual(view.Selecting.Options,ReferenceEqualityComparer.Instance) ||
+                !snapshot.Selected.SequenceEqual(view.SelectedIndices))
+                throw new SelectionChanged("Selection changed before encoding");
+        }
+        var ordinals = new Dictionary<CardModel, int>(ReferenceEqualityComparer.Instance);
         var native = CreateDecision(episode, view, decision, screen, ordinals, player);
         native.ActingSeat = seat;
         native.Episode = episode;
@@ -66,6 +74,18 @@ internal static class SpireNetObservation
         foreach (var offer in decision.Choices) {
             var action = MapAction(offer, native, player, ordinals);
             action.Seat = seat;
+            // MEND encodes its target in Aux (model seat), not a combat creature.
+            // The UI label must still use the original game seat in larger parties.
+            if (offer.Kind == K.RestOption && offer.A is RestSiteOption { OptionId: "MEND" }) {
+                foreach (int i in episode.MendTargets(seat)) {
+                    var ally = episode.ModelPlayers[i];
+                    var targeted = new LegalAction(action.Verb, seat, action.Source, aux: i);
+                    targeted.Payload = offer with { B = ally,
+                        Label = $"{offer.Label} → P{episode.GameSeat(i)+1} {ally.Character.Title.GetFormattedText()}" };
+                    native.Add(targeted);
+                }
+                continue;
+            }
             if (action.Verb == Verb.SelectCard && !seenSelections.Add(action.Source.Index)) continue;
             action.Payload = offer;
             native.Add(action);
@@ -146,6 +166,41 @@ internal static class SpireNetObservation
         }
     }
 
+    // Identify this particular choice, even if the player owns Claws during a later
+    // random transform. Never invoke the screen delegate to discover what it does.
+    static Func<CardModel, CardModel?>? SafeTransformPreview(NDeckTransformSelectScreen screen, Player player)
+    {
+        var callback = screen._cardToTransformation;
+        if (callback?.Target is not Claws claws || callback.Method.DeclaringType != typeof(Claws) ||
+            callback.GetInvocationList().Length != 1 || !ReferenceEquals(claws.Owner, player))
+            return null;
+
+        return card => {
+            // The native preview upgrades a detached Maul and clones compatible
+            // enchantments. Skip external implementations with unknown side effects.
+            var game = typeof(Claws).Assembly;
+            if (card.GetType().Assembly != game ||
+                (card.Enchantment is { } enchantment && enchantment.GetType().Assembly != game))
+                return null;
+            try {
+                return CreateClawsPreview(claws, card);
+            } catch (Exception error) {
+                if (!warnedTransformPreview) {
+                    warnedTransformPreview = true;
+                    Godot.GD.PushWarning($"Skipping optional Claws preview for {card.Id}: {error.Message}");
+                }
+                return null;
+            }
+        };
+    }
+
+    static bool warnedTransformPreview;
+
+    // Keep the private game API behind the optional preview's exception boundary.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static CardModel CreateClawsPreview(Claws claws, CardModel card) =>
+        claws.CreateMaulFromOriginal(card, forPreview: true);
+
     static CardSelectContext Selection(RunContext episode, S.RunSession view, object screen,
         Dictionary<CardModel, int> ordinals, Player player)
     {
@@ -180,7 +235,8 @@ internal static class SpireNetObservation
             PromptTable = info?.PromptTable ?? "", PromptKey = info?.PromptKey ?? "",
             InCombat = CombatManager.Instance.IsInProgress,
             EnchantmentAmount = screen is NDeckEnchantSelectScreen es ? es._enchantmentAmount : 0,
-            CardToTransformation = (screen as NDeckTransformSelectScreen)?._cardToTransformation
+            DetachedTransformPreview = screen is NDeckTransformSelectScreen transform
+                ? SafeTransformPreview(transform, player) : null
         };
         if (selection.PromptKey.Length == 0 && kind is CardSelectKind.ChooseACard or CardSelectKind.HandUpgrade) {
             selection.PromptTable = "gameplay_ui";
@@ -196,12 +252,17 @@ internal static class SpireNetObservation
             selection.OptionCounts = counts;
         }
         selection.OptionPicked = new int[selection.Options.Count];
-        for (int i = 0; i < pick.Options.Count; i++)
-            ordinals[pick.Options[i]] = merge ? encoder.SelectionOrdinal(i) : i;
+        for (int i = 0; i < pick.Options.Count; i++) {
+            int row = merge ? encoder.SelectionOrdinal(i) : i;
+            if ((uint)row >= selection.Options.Count || !ordinals.TryAdd(pick.Options[i],row))
+                throw new SelectionChanged($"Invalid or repeated selection row {row} for {pick.Options[i]}");
+        }
         foreach (int i in view.SelectedIndices) {
+            if ((uint)i >= pick.Options.Count || !ordinals.TryGetValue(pick.Options[i],out int row))
+                throw new SelectionChanged($"Selected index {i} missing from {pick.Options.Count} cards");
             var card = pick.Options[i];
             selection.Picked.Add(card);
-            selection.OptionPicked[ordinals[card]]++;
+            selection.OptionPicked[row]++;
         }
         return selection;
     }
@@ -229,7 +290,8 @@ internal static class SpireNetObservation
             case K.MapMove:
                 return new(Verb.Travel, 0, GameRef.OfMapPoint((MapPoint)c.A!));
             case K.SelectCard:
-                int ordinal = ordinals[(CardModel)c.A!];
+                if (c.A is not CardModel card || !ordinals.TryGetValue(card,out int ordinal))
+                    throw new SelectionChanged($"Choice missing from current card list: {c.A}");
                 return new(Verb.SelectCard, 0, GameRef.OfCard(((CardSelectContext)d.Context!).Options[ordinal], ordinal));
             case K.ConfirmSelection:
                 return new(((CardSelectContext)d.Context!).Picked.Count > 0 ? Verb.ConfirmSelection : Verb.Skip, 0);

@@ -20,6 +20,10 @@ internal sealed partial class AdvisorSettings : SimpleModConfig
     static int transparency = 20;
     internal static event Action<int>? TransparencyChanged;
     public static bool EnableAnalysis { get; set; } = true;
+    public static bool ShowWinEstimate { get; set; } = true;
+    public static bool ShowEnemyHighlight { get; set; } = true;
+    public static bool ShowCardHighlight { get; set; } = true;
+    public static bool ShowOptionHighlight { get; set; } = true;
     public static bool EnableReview { get; set; } = true;
     public static bool AutoCombatGold { get; set; } = true;
     public static bool AutoCombatRelics { get; set; } = true;
@@ -83,6 +87,34 @@ internal sealed partial class AdvisorSettings : SimpleModConfig
             string model = results.Count>0 || Performance.Running ? Performance.ModelName : SelectedFamily("IRONCLAD") == "alphadefect" ? "AlphaDefect" : "SpireNet v2.2";
             caption.Text = Performance.Status.Length>0 ? Performance.Status :
                 Ui.T("铁甲战士模型　","Ironclad model   ") + model + "    CPU";
+            if (Performance.Failure is {} error) {
+                var buttons=new HBoxContainer();
+                var copy=new Button { Text=Ui.T("复制报错信息","Copy error") };
+                var toggle=new Button { Text=Ui.T("完整报错","Full error") };
+                var details=TextBlock("",18);
+                details.BbcodeEnabled=false;
+                details.Text=error.Original;
+                details.Visible=error.NeedsFeedback;
+                if (details.Visible) toggle.Text=Ui.T("收起详情","Hide details");
+                copy.Pressed+=()=>{
+                    try {
+                        DisplayServer.ClipboardSet(error.Report);
+                        if (DisplayServer.ClipboardGet().ReplaceLineEndings()==error.Report.ReplaceLineEndings()) {
+                            copy.Text=Ui.T("已复制","Copied");
+                            return;
+                        }
+                    } catch (Exception) { }
+                    copy.Text=Ui.T("请展开详情","Open details");
+                };
+                toggle.Pressed+=()=>{
+                    details.Visible=!details.Visible;
+                    toggle.Text=details.Visible ? Ui.T("收起详情","Hide details") : Ui.T("完整报错","Full error");
+                };
+                buttons.AddChild(copy);
+                buttons.AddChild(toggle);
+                report.AddChild(buttons);
+                report.AddChild(details);
+            }
             int stripe = 0;
             void Row(string name, string[] values, bool header=false, bool highlight=false) {
                 var band = new PanelContainer { MouseFilter=Control.MouseFilterEnum.Ignore };
@@ -125,6 +157,55 @@ internal sealed partial class AdvisorSettings : SimpleModConfig
         OnConfigReloaded+=UpdateReport;
         report.TreeExiting+=()=>{ Performance.Updated-=UpdateReport; OnConfigReloaded-=UpdateReport; };
         UpdateReport();
+        var history = new Button { Text=Ui.T("最近报错","Recent errors") };
+        var historyBox = new VBoxContainer { Visible=false };
+        container.AddChild(history);
+        container.AddChild(historyBox);
+        history.Pressed+=()=>{
+            historyBox.Visible=!historyBox.Visible;
+            if (!historyBox.Visible) return;
+            foreach (var child in historyBox.GetChildren()) { historyBox.RemoveChild(child); child.QueueFree(); }
+            var reports=RecentErrors.Read();
+            historyBox.AddChild(TextBlock(reports.Length==0 ? Ui.T("本次启动暂无记录","No errors this session") :
+                Ui.T("保留本次启动最近八条记录。复制时会尝试隐藏个人路径，分享前请核对。",
+                     "The last eight errors from this session are kept. Personal paths are masked where possible when copying. Review before sharing."),18));
+            foreach (var entry in reports) {
+                string original=entry.Original;
+                var box=new VBoxContainer();
+                var title=TextBlock("",19);
+                title.BbcodeEnabled=false;
+                title.Text=(entry.NeedsFeedback ? Ui.T("需要反馈","Please report") : Ui.T("处理建议","Suggested action"))+"  "+entry.Summary;
+                var row=new HBoxContainer();
+                var toggle=new Button {Text=Ui.T("完整报错","Full error")};
+                var copy=new Button {Text=Ui.T("复制报错信息","Copy error")};
+                var detail=TextBlock("",18);
+                detail.BbcodeEnabled=false;
+                detail.Visible=entry.NeedsFeedback;
+                if(detail.Visible) {
+                    detail.Text=original;
+                    toggle.Text=Ui.T("收起详情","Hide details");
+                }
+                toggle.Pressed+=()=>{
+                    detail.Visible=!detail.Visible;
+                    detail.Text=detail.Visible ? original : "";
+                    toggle.Text=detail.Visible ? Ui.T("收起详情","Hide details") : Ui.T("完整报错","Full error");
+                };
+                copy.Pressed+=()=>{
+                    try {
+                        string text=ModelDiagnostic.Redact(original);
+                        DisplayServer.ClipboardSet(text);
+                        if (DisplayServer.ClipboardGet().ReplaceLineEndings()==text.ReplaceLineEndings()) {
+                            copy.Text=Ui.T("已复制","Copied");
+                            return;
+                        }
+                    } catch(Exception) { }
+                    copy.Text=Ui.T("请展开详情","Open details");
+                };
+                row.AddChild(toggle);row.AddChild(copy);
+                box.AddChild(title);box.AddChild(row);box.AddChild(detail);
+                historyBox.AddChild(box);
+            }
+        };
         AddRestoreDefaultsButton(container);
         foreach (var button in container.FindChildren("*", "Control", true, false).OfType<BaseLib.Config.UI.NConfigButton>()) {
             var label = button.GetNode<Label>("Label");

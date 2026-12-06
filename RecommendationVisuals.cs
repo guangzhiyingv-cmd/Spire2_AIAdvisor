@@ -44,16 +44,23 @@ internal sealed class RecommendationVisuals
     {
         if (warning == ex.Message) return;
         warning = ex.Message;
-        GD.PushWarning("[AlphaDefectAdvisor] Visuals: " + ex);
+        RecentErrors.Record("推荐高亮","切换界面后会重新读取。若持续异常，可先在设置中关闭对应高亮，并注明触发界面。",ex);
     }
 
     public void Clear()
+    {
+        ClearAdvice();
+        ClearRates();
+    }
+
+    // A disabled advisor must also forget the held card. Show(null) normally
+    // keeps that recommendation visible while the player is targeting.
+    public void ClearAdvice()
     {
         Remove(glow); Remove(target); Remove(optionMark);
         optionMark = marked = null;
         glow = target = null;
         source = null; reticle = null; previous = null;
-        ClearRates();
     }
 
     static NCardHolder? FindCard(Node screen, CardModel card)
@@ -67,6 +74,7 @@ internal sealed class RecommendationVisuals
 
     public void Show(Choice? choice)
     {
+        if (!AdvisorSettings.EnableAnalysis) { ClearAdvice(); return; }
         try {
             var screen = ActiveScreenContext.Instance.GetCurrentScreen() as Node;
             if (choice == null && previous is { Kind: ActionKind.PlayCard } && screen is NCombatRoom &&
@@ -75,10 +83,10 @@ internal sealed class RecommendationVisuals
                     !p.IsQueuedForDeletion() && ReferenceEquals(p.Holder?.CardModel, previous.A)))
                 choice = previous;
             previous = choice;
-            var card = screen != null && choice?.Kind is ActionKind.PlayCard or ActionKind.SelectCard or ActionKind.PickCardReward &&
+            var card = AdvisorSettings.ShowCardHighlight && screen != null && choice?.Kind is ActionKind.PlayCard or ActionKind.SelectCard or ActionKind.PickCardReward &&
                 choice.A is CardModel model ? FindCard(screen, model)?.CardNode : null;
             SetGlow(card?.CardHighlight);
-            Control? option = choice?.Kind switch {
+            Control? option = !AdvisorSettings.ShowOptionHighlight ? null : choice?.Kind switch {
                 ActionKind.UsePotion or ActionKind.DiscardPotion => NRun.Instance?.GlobalUi.TopBar.PotionContainer.FindChildren("*", "", true, false).OfType<MegaCrit.Sts2.Core.Nodes.Potions.NPotionHolder>()
                     .FirstOrDefault(h => h.IsVisibleInTree() && ReferenceEquals(h.Potion?.Model, choice.A)),
                 ActionKind.EventOption => screen?.FindChildren("*", "", true, false).OfType<NEventOptionButton>()
@@ -88,7 +96,7 @@ internal sealed class RecommendationVisuals
                 _ => null
             };
             SetOption(option);
-            var enemy = screen is NCombatRoom && choice?.Kind is ActionKind.PlayCard or ActionKind.UsePotion &&
+            var enemy = AdvisorSettings.ShowEnemyHighlight && screen is NCombatRoom && choice?.Kind is ActionKind.PlayCard or ActionKind.UsePotion &&
                 choice.B is Creature { IsEnemy: true, IsAlive: true } victim
                 ? NCombatRoom.Instance?.GetCreatureNode(victim) : null;
             SetTarget(enemy?.GetNodeOrNull<NSelectionReticle>("%SelectionReticle"));

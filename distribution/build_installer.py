@@ -5,6 +5,7 @@ from hashlib import sha256
 from pathlib import Path
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 import zipfile
@@ -43,7 +44,7 @@ def include(name, windows, game):
     return game != "0.111.1" or not name.startswith(("spirenet/models/FOOL-", "spirenet/probes/FOOL/"))
 
 
-def build(args, platform, label, binary, branch, game, payload):
+def build(args, platform, arch, label, branch, game, payload):
     windows = platform == "windows"
     manifest = json.loads((ROOT / (ADVISOR + ".json")).read_bytes())
     manifest["min_game_version"] = game
@@ -55,12 +56,19 @@ def build(args, platform, label, binary, branch, game, payload):
     target = args.output / f"AIAdvisor-{version}-{branch}-v{game}-{label}.zip"
     files = {ADVISOR: {}, BASELIB: {}}
     index = dict(Version=version, GameVersion=game, BaseVersion=base_version, Platform=platform, Files=files)
+    backups = {}
     temp = target.with_suffix(".partial")
     with zipfile.ZipFile(temp, "w") as out:
         def add(mod, name, data):
             files[mod][name] = sha256(data).hexdigest()
+            if name.endswith((".json", ".sha256", "/SHA256SUMS")) and len(data) < 65536:
+                backups[mod + "/" + name] = data.decode("utf8")
             path = RESOURCE + mod + "/" + name
-            if name.endswith(".pt"):
+            # An extracted installer is sometimes placed directly inside mods.
+            # Only the installed copy should be discoverable by the game.
+            if name in {ADVISOR + ".json", BASELIB + ".json", "BaseLibCompatibilityHelper.json"}:
+                out.writestr(entry(path + ".install"), data)
+            elif name.endswith(".pt"):
                 with out.open(entry(path + ".planes"), "w") as dst:
                     for chunk in encode_weights(data):
                         dst.write(chunk)
@@ -100,12 +108,26 @@ def build(args, platform, label, binary, branch, game, payload):
         guide = (SOURCE / "安装与使用.md").read_text(encoding="utf8")
         title = "正式版" if branch == "Stable" else "测试版"
         out.writestr(entry(RESOURCE + "安装与使用.md"), f"**本包适用于{title} v{game}，{label}。**\n\n" + guide)
-        if windows:
-            out.writestr(entry("安装或卸载.exe", True), binary.read_bytes())
-        else:
+        # Each executable carries its own branch/platform index. A damaged
+        # external index must never supply the hashes used for recovery.
+        embedded = json.dumps(dict(Index=index, Backups=backups), ensure_ascii=False, separators=(",", ":"))
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            for name in ("main.go", "SpireNet-v2.2.sha256"):
+                shutil.copyfile(SOURCE / name, work / name)
+            # Some bundled JSON starts with a UTF-8 BOM. Preserve its bytes for
+            # exact recovery without inserting a literal BOM into Go source.
+            literal = json.dumps(embedded, ensure_ascii=False).replace("\ufeff", "\\ufeff")
+            (work / "catalog.go").write_text("package main\nfunc init() { embeddedPackage = " +
+                literal + " }\n", encoding="utf8")
+            env = dict(os.environ, GOOS=platform, GOARCH=arch, CGO_ENABLED="0")
+            subprocess.run([str(args.go), "build", "-trimpath", "-ldflags", "-s -w",
+                            "-o", "installer", "main.go", "catalog.go"], cwd=work, env=env, check=True)
+            out.writestr(entry("安装或卸载.exe" if windows else RESOURCE + "安装程序", True),
+                         (work / "installer").read_bytes())
+        if not windows:
             launcher = '#!/bin/sh\ncd -P -- "$(dirname -- "$0")" || exit 1\nexec "./安装资源/安装程序"\n'
             out.writestr(entry("安装或卸载.command", True), launcher)
-            out.writestr(entry(RESOURCE + "安装程序", True), binary.read_bytes())
     temp.replace(target)
     print(target, flush=True)
 
@@ -115,17 +137,18 @@ def main():
     for option in ("go", "workshop", "baselib", "licenses", "output"):
         parser.add_argument("--" + option, required=True, type=lambda value: Path(value).resolve())
     args = parser.parse_args()
+    catalog = (ROOT / "spirenet/models/SHA256SUMS").read_text(encoding="utf8").split()
+    embedded = (SOURCE / "SpireNet-v2.2.sha256").read_text(encoding="utf8").split()
+    packaged = (args.workshop / "content/spirenet/models/SHA256SUMS").read_text(encoding="utf8").split()
+    if not (catalog == embedded == packaged):
+        raise ValueError("Installer, game adapter and packaged SpireNet catalogs must match")
     payload = json.loads((args.workshop / "payload.json").read_text(encoding="utf-8-sig"))
     args.output.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory() as tmp, ThreadPoolExecutor(max_workers=4) as pool:
+    with ThreadPoolExecutor(max_workers=4) as pool:
         jobs = []
         for platform, arch, label in PLATFORMS:
-            binary = Path(tmp) / platform
-            env = dict(os.environ, GOOS=platform, GOARCH=arch, CGO_ENABLED="0")
-            subprocess.run([str(args.go), "build", "-trimpath", "-ldflags", "-s -w",
-                            "-o", str(binary), "main.go"], cwd=SOURCE, env=env, check=True)
             for branch, game in BRANCHES:
-                jobs.append(pool.submit(build, args, platform, label, binary, branch, game, payload))
+                jobs.append(pool.submit(build, args, platform, arch, label, branch, game, payload))
         for job in jobs:
             job.result()
 

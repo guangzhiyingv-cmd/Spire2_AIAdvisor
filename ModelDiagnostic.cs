@@ -13,6 +13,10 @@ internal sealed class ModelFailure(string stage, Exception source, string detail
 
 internal sealed record ModelDiagnostic(string Stage, string Problem, string Remedy, string Report)
 {
+    // Show the unabridged original locally. The clipboard uses the path-redacted copy.
+    internal string Original { get; init; } = Report;
+    internal bool NeedsFeedback { get; init; }
+
     internal static ModelDiagnostic Create(Exception error, string stage, string role, string family,
         string game, string mod, bool zh)
     {
@@ -21,13 +25,19 @@ internal sealed record ModelDiagnostic(string Stage, string Problem, string Reme
         var cause = error.GetBaseException();
         stage = failure?.Stage ?? stage;
         string step = stage switch {
+            "selection" => T("核对选牌", "Check card selection"),
+            "screen" => T("读取界面", "Read game screen"),
+            "benchmark" => T("性能测试", "Benchmark"),
             "runtime" => T("解压运行环境", "Unpack runtime"),
             "start" => T("启动模型进程", "Start worker"),
             "prepare" => T("加载模型", "Load model"),
             _ => T("计算建议", "Score actions")
         };
         string detail = failure?.Detail ?? "";
-        string evidence = cause.Message + "\n" + detail;
+        string evidence = string.Join("\n", Messages(error)) + "\n" + detail;
+        static IEnumerable<string> Messages(Exception? ex) {
+            for(;ex!=null;ex=ex.InnerException) yield return ex.Message;
+        }
         bool Has(params string[] hints) => hints.Any(h => evidence.Contains(h, StringComparison.OrdinalIgnoreCase));
         int code = cause is Win32Exception win ? win.NativeErrorCode :
             (uint)cause.HResult >> 16 == 0x8007 ? cause.HResult & 65535 : 0;
@@ -40,11 +50,20 @@ internal sealed record ModelDiagnostic(string Stage, string Problem, string Reme
             ? T("在角色设置里切回 SpireNet，或重新下载该角色的 AlphaDefect 权重。",
                 "Switch to SpireNet or download this character's AlphaDefect weights again.")
             : reinstall;
-        string fallback = T("在模组设置中运行「性能测试」。若仍失败，请复制报错发给作者。",
-            "Run the benchmark in mod settings. If it fails, copy the report for the author.");
+        string fallback = T("请注明出错前的操作、角色和同时启用的模组。",
+            "Include the preceding action, character and enabled mods.");
+        bool needsFeedback=false;
+        (string,string) Feedback(string problem,string next) {
+            needsFeedback=true;
+            return (problem,next);
+        }
 
         (string, string) Diagnose()
         {
+            if (stage=="selection")
+                return Feedback(T("选牌状态仍不一致，已放弃旧建议","Card selection changed. Old advice discarded."),
+                    T("请等待动画结束。若仍无法识别，请暂停接管，手动完成这次选择。反馈时请注明事件、是否开启 F7，以及出错时是否已打钩。",
+                      "Wait for animations. If this persists, pause control and select manually. Include the event, F7 state and confirmation step."));
             if (code is 39 or 112 || Has("insufficient free space", "no space left", "disk full", "空间不足"))
                 return (T("磁盘空间不足", "Not enough disk space"),
                     T("在用户数据所在磁盘腾出空间，再重启游戏以重新解压。", "Free space on the user data drive and restart the game."));
@@ -55,6 +74,15 @@ internal sealed record ModelDiagnostic(string Stage, string Problem, string Reme
             bool permission = cause is UnauthorizedAccessException || code == 5 ||
                 Has("UnauthorizedAccessException", "PermissionError", "permission denied", "access is denied", "拒绝访问");
             bool bothCaches = Has("profile-cache FAILED") && Has("local-cache FAILED");
+            if (stage=="runtime" && Has("runtime-pack FAILED"))
+                return (T("运行包缺失、损坏或不可读","Runtime pack missing, damaged or unreadable"),reinstall);
+            if (stage=="runtime" && Has("profile-cache OK") && Has("local-cache OK") && permission) {
+                string where=Has("runtime rename failed") ? T("运行环境目录重命名受阻","Runtime rename blocked")
+                    : Has("runtime unpack failed") ? T("解压运行文件时被拦截","Runtime unpack blocked")
+                    : T("读取运行环境受阻","Runtime access blocked");
+                return (where,T("两个缓存目录均可写。请检查安全软件的拦截记录和文件占用。若直接解压到了 mods，请将安装包移到游戏外，运行安装器。复制报错可查看失败步骤。",
+                    "Both cache folders passed the write test. Check security logs and file locks. If you unpacked the installer in mods, move it outside the game and run it. Copy the report for details."));
+            }
             if (bothCaches || (permission && (stage == "runtime" || Has(".partial")))) {
                 if (OperatingSystem.IsMacOS())
                     return (T("模型缓存无法写入","Model cache unavailable"),
@@ -66,6 +94,14 @@ internal sealed record ModelDiagnostic(string Stage, string Problem, string Reme
             }
             if (Has("runtime-pack FAILED"))
                 return (T("运行包缺失、损坏或不可读","Runtime pack missing, damaged or unreadable"),reinstall);
+            if (Has("SpireNet repair failed")) {
+                string reason = Has("Cannot write either SpireNet recovery cache")
+                    ? T("无法写入权重缓存，请检查磁盘空间和安全软件记录。","Cannot write the model cache. Check disk space and security software.")
+                    : T("请检查 GitHub 下载连接。5 分钟后可自动重试。也可运行完整包的安装器，确认游戏只加载一份 Advisor。",
+                        "Check GitHub connectivity. Automatic downloads retry after 5 minutes. You can also run the installer and check for duplicate Advisor copies.");
+                return (T(Has("repair failed (missing") ? "本角色权重缺失，自动补齐失败" : "本角色权重校验失败，自动修复未完成",
+                    "Could not restore this character’s weights"),reason);
+            }
             if (Has("checkpoint FAILED"))
                 return (T("当前角色权重或校验清单异常","Checkpoint or manifest failed verification"),weights);
             if (Has("worker.py FAILED"))
@@ -111,14 +147,21 @@ internal sealed record ModelDiagnostic(string Stage, string Problem, string Reme
                 return (T("模型无法读取当前局面或卡牌数据", "Incompatible game or card data"),
                     T("核对游戏与模组版本。暂时停用新增角色或卡牌的模组后重试。", "Check game and mod versions. Retry without extra character or card mods."));
             if (Has("0xC000001D"))
-                return (T("处理器可能不支持模型所用的指令", "Possible unsupported CPU instruction"),
-                    T("请复制报错并附上 CPU 型号发给作者。", "Send the report and CPU model to the author."));
+                return Feedback(T("处理器可能不支持模型所用的指令", "Possible unsupported CPU instruction"),
+                    T("请附上 CPU 型号。", "Include the CPU model."));
+            if (stage=="screen")
+                return Feedback(T("当前界面或操作异常","Game screen or action failed"),
+                    T("请暂停接管，手动操作并记录触发步骤和同时启用的模组。",
+                      "Pause control, play manually and note the steps and enabled mods."));
             if (cause is EndOfStreamException || Has("Exit code", "Worker exited", "broken pipe"))
-                return (T("模型进程退出，原因尚未确定", "Worker exited, cause unknown"), fallback);
-            return (T("此步骤失败，原因尚未确定", "This step failed, cause unknown"), fallback);
+                return Feedback(T("模型进程退出，原因尚未确定", "Worker exited, cause unknown"), fallback);
+            return Feedback(T("此步骤失败，原因尚未确定", "This step failed, cause unknown"), fallback);
         }
 
         var (problem, remedy) = Diagnose();
+        if (needsFeedback)
+            remedy += "\n"+T("请复制完整报错反馈给作者。发送前请检查个人信息。",
+                "Copy the full error for the author. Review personal details before sharing.");
         string report = $"AlphaDefectAdvisor {mod} · STS2 {game}\n{RuntimeInformation.OSDescription} · {RuntimeInformation.ProcessArchitecture}\n" +
             $"{role} · {family} · {step}\n{problem}\n{remedy}\n{error}\n{detail}";
         if(detail.Contains("[Local checks]")){
@@ -134,7 +177,7 @@ internal sealed record ModelDiagnostic(string Stage, string Problem, string Reme
             if(reason.Length>140)reason=reason[..140]+"…";
             if (!cancelled && !repairFailed && !Has("profile-cache FAILED","local-cache FAILED")) remedy+="\n"+T("原始错误  ","Error  ")+reason;
         }
-        return new(step, problem, remedy, Redact(report.TrimEnd()));
+        return new(step, problem, remedy, Redact(report.TrimEnd())) { Original=report.TrimEnd(), NeedsFeedback=needsFeedback };
     }
 
     internal static string Redact(string text)

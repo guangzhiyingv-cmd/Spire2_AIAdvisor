@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"crypto/sha256"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"runtime"
 	"strconv"
@@ -34,6 +36,204 @@ type bundle struct {
 
 var join = filepath.Join
 var scanner = bufio.NewScanner(os.Stdin)
+
+// Populated separately for each platform and game branch by build_installer.py.
+var embeddedPackage string
+var backups map[string]string
+var attempts []string
+var currentStep = "读取安装资源"
+var allowModelDownload bool
+
+func note(s string) {
+	attempts = append(attempts, s)
+	fmt.Println(s)
+}
+
+func check(status, item, detail string) {
+	note(fmt.Sprintf("[%s] %s  %s", status, item, detail))
+}
+
+func under(path, root string) bool {
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		path = resolved
+	}
+	if resolved, err := filepath.EvalSymlinks(root); err == nil {
+		root = resolved
+	}
+	relative, err := filepath.Rel(root, path)
+	return err == nil && filepath.IsLocal(relative)
+}
+
+// Only inspect the selected game. Never close another process or touch its saves.
+func gameRunning(bin string) (bool, error) {
+	var cmd *exec.Cmd
+	if runtime.GOOS == "windows" {
+		cmd = exec.Command(join(os.Getenv("SystemRoot"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe"), "-NoProfile", "-NonInteractive", "-Command",
+			`[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); Get-Process -Name SlayTheSpire2 -ErrorAction SilentlyContinue | ForEach-Object { $_.Path }; exit 0`)
+	} else {
+		cmd = exec.Command("/bin/ps", "-axo", "comm=")
+	}
+	out, err := cmd.Output()
+	if err != nil {
+		return false, err
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		exe := strings.TrimSpace(line)
+		if filepath.IsAbs(exe) && strings.EqualFold(filepath.Dir(exe), filepath.Clean(bin)) &&
+			(runtime.GOOS == "darwin" || strings.EqualFold(filepath.Base(exe), "SlayTheSpire2.exe")) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func inspectLocations(bin, resources string, libs []string) error {
+	mods := join(bin, "mods")
+	dst := join(mods, advisor)
+	check("目标", "模组目录", dst)
+	if under(resources, dst) {
+		return errors.New("安装资源位于将被替换的 Advisor 目录中，请先把整个安装包移到 mods 外")
+	}
+	if under(resources, mods) {
+		check("注意", "解压位置", "建议将整个安装包移到 mods 外，避免与已安装的模组混淆")
+	}
+	entries, err := os.ReadDir(mods)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	found := 0
+	var nested []string
+	for _, d := range entries {
+		dir := join(mods, d.Name())
+		if !d.IsDir() {
+			continue
+		}
+		if readManifest(dir, advisor).ID == advisor {
+			if under(resources, dir) {
+				return fmt.Errorf("安装包位于待更新的旧副本 %s 中，请先移到 mods 外", dir)
+			}
+			check("待更新", "本地 Advisor", dir)
+			found++
+		}
+		for _, res := range []string{dir, join(dir, "安装资源")} {
+			if readManifest(join(res, advisor), advisor).ID == advisor {
+				check("需处理", "旧安装资源可能被游戏加载", "启动前移到 mods 外："+res)
+				nested = append(nested, res)
+			}
+		}
+	}
+	if found == 0 {
+		check("通过", "本地 Advisor", "未发现待替换的顶层副本")
+	}
+	for _, lib := range libs {
+		root := join(lib, "steamapps", "workshop", "content", "2868840")
+		items, e := os.ReadDir(root)
+		if e != nil && !os.IsNotExist(e) {
+			check("未核实", "工坊目录", e.Error())
+			continue
+		}
+		for _, item := range items {
+			dir := join(root, item.Name())
+			for _, p := range []string{dir, join(dir, advisor)} {
+				if readManifest(p, advisor).ID == advisor {
+					check("注意", "检测到工坊文件", "使用本地版时请勿重复启用："+p)
+				}
+			}
+		}
+	}
+	if len(nested) > 0 {
+		return fmt.Errorf("发现带有效模组清单的嵌套副本，请将列出的旧解压包移到 mods 外：%s", strings.Join(nested, "，"))
+	}
+	return nil
+}
+
+func inspectResources(bin, resources string, b bundle, weights []weight, offline bool) {
+	src := join(resources, advisor)
+	dst := join(bin, "mods", advisor, modelDir)
+	check("位置", "随包模型", join(src, modelDir))
+	check("位置", "安装后读取", dst)
+	caches := modelCaches()
+	if !offline {
+		for _, cache := range caches {
+			check("备用来源", "模型缓存", join(cache, "models", "SpireNet"))
+		}
+	}
+	pack := "runtime"
+	if b.Platform == "darwin" {
+		pack = "runtime-osx-arm64"
+	}
+	for _, rel := range []string{advisor + ".dll", advisor + "-" + b.GameVersion + ".bin", "worker.py", pack + ".pack", pack + ".sha256", modelDir + "SHA256SUMS"} {
+		path := join(src, rel)
+		status := "存在"
+		if !regular(path) {
+			status = "待恢复"
+		} else if rel == modelDir+"SHA256SUMS" {
+			if got, e := fileHash(path); e != nil || got != b.Files[advisor][rel] {
+				status = "待恢复"
+			} else {
+				status = "通过"
+			}
+		}
+		check(status, "安装资源", path)
+	}
+	for _, w := range weights {
+		file := join(src, modelDir, w.name)
+		if !regular(file) {
+			file += ".planes"
+		}
+		status := "待还原校验"
+		if !regular(file) {
+			status = "待恢复"
+		}
+		check(status, w.role, filepath.Base(file))
+		if offline {
+			continue
+		}
+		paths := []string{join(dst, w.name)}
+		for _, cache := range caches {
+			paths = append(paths, join(cache, "models", "SpireNet", w.name))
+		}
+		for _, path := range distinct(paths) {
+			if _, e := os.Stat(path); os.IsNotExist(e) {
+				continue
+			}
+			got, e := fileHash(path)
+			if e == nil && got == w.hash {
+				check("通过", "已有副本", path)
+			} else {
+				check("不可复用", "已有副本", path)
+				if e != nil {
+					attempts = append(attempts, e.Error())
+				}
+			}
+		}
+	}
+}
+
+func loadPackage(resources string) (bundle, error) {
+	var disk bundle
+	err := readJSON(join(resources, "清单.json"), &disk)
+	if embeddedPackage == "" {
+		return bundle{}, errors.New("此安装器没有内置清单，请使用对应版本完整安装包中的安装器")
+	}
+	var trusted struct {
+		Index   bundle
+		Backups map[string]string
+	}
+	if e := json.Unmarshal([]byte(embeddedPackage), &trusted); e != nil {
+		return bundle{}, fmt.Errorf("安装器内置清单无法读取：%w", e)
+	}
+	backups = trusted.Backups
+	if err != nil || !reflect.DeepEqual(disk, trusted.Index) {
+		if err != nil {
+			attempts = append(attempts, err.Error())
+		}
+		check("已修复", "安装清单", "外部清单缺失或不匹配，已改用本安装器内置的清单。")
+	} else {
+		check("通过", "安装清单", join(resources, "清单.json"))
+	}
+	return trusted.Index, nil
+}
 
 func ask(prompt string) string {
 	fmt.Print(prompt)
@@ -148,13 +348,20 @@ func selectGame(libs []string) (string, error) {
 		for i, p := range found {
 			fmt.Printf("%d. %s\n", i+1, p)
 		}
-		n, _ := strconv.Atoi(ask("选择游戏编号，回车取消："))
+		input := ask("选择游戏编号，回车取消：")
+		if input == "" {
+			return "", nil
+		}
+		n, _ := strconv.Atoi(input)
 		if n > 0 && n <= len(found) {
 			return found[n-1], nil
 		}
-		return "", errors.New("已取消选择")
+		return "", errors.New("选项无效，请输入列表中的游戏编号")
 	}
 	p := strings.Trim(ask("自动检测未找到游戏。请粘贴 Steam「浏览本地文件」打开的目录，回车退出："), "\"")
+	if p == "" {
+		return "", nil
+	}
 	if filepath.IsAbs(p) {
 		if bin := gameBin(filepath.Clean(p), runtime.GOOS); bin != "" {
 			return bin, nil
@@ -277,10 +484,130 @@ func writeVerifiedCopy(src, dst string, copyData func(io.Writer, io.Reader) erro
 }
 
 func installFile(src, dst string) (string, error) {
+	if strings.HasSuffix(src, ".json") && regular(src+".install") {
+		return copyFile(src+".install", dst)
+	}
 	if strings.HasSuffix(src, ".pt") && !regular(src) && regular(src+".planes") {
 		return writeVerifiedCopy(src+".planes", dst, restorePlanes)
 	}
 	return copyFile(src, dst)
+}
+
+var fetchWeight = func(name, dst string) error {
+	client := http.Client{Timeout: 4 * time.Minute, CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		if req.URL.Scheme != "https" || len(via) >= 10 {
+			return errors.New("模型下载重定向异常")
+		}
+		return nil
+	}}
+	res, err := client.Get("https://github.com/YuuLuo/spirenet/releases/download/v2.2/" + name)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return fmt.Errorf("GitHub %s", res.Status)
+	}
+	f, err := os.OpenFile(dst, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
+	}
+	n, err := io.Copy(f, io.LimitReader(res.Body, (128<<20)+1))
+	closeErr := f.Close()
+	if err != nil {
+		return err
+	}
+	if n > 128<<20 {
+		return errors.New("下载的模型超过大小限制")
+	}
+	return closeErr
+}
+
+func modelCaches() []string {
+	var dirs []string
+	if p, err := os.UserConfigDir(); err == nil {
+		dirs = append(dirs, join(p, "SlayTheSpire2", "SpireCoach"))
+	}
+	if p, err := os.UserCacheDir(); err == nil {
+		dirs = append(dirs, join(p, "SpireCoach", "runtime"))
+	}
+	if runtime.GOOS == "darwin" {
+		if home, err := os.UserHomeDir(); err == nil {
+			dirs = append(dirs, join(home, "Library", "Application Support", "SpireCoach", "runtime"), join(home, ".local", "share", "SpireCoach", "runtime"))
+		}
+	}
+	return dirs
+}
+
+// Only write inside the fresh staging directory. Never repair in place or take
+// a similarly named model from another role. Every source must match the hash.
+func restoreFile(src, dst, id, rel, want string, roots []string, weights []weight, initial error) error {
+	var role string
+	for _, w := range weights {
+		if rel == modelDir+w.name && want == w.hash {
+			role = w.role
+			break
+		}
+	}
+	label := rel
+	if role != "" {
+		label = role + "权重 " + rel
+	}
+	note(label + " 校验未通过，正在自动修复。")
+	failures := []error{initial}
+	if err := os.MkdirAll(filepath.Dir(dst), 0755); err != nil {
+		return errors.Join(initial, err)
+	}
+	try := func(source string, write func() error) bool {
+		if err := os.Remove(dst); err != nil && !os.IsNotExist(err) {
+			failures = append(failures, err)
+			return false
+		}
+		err := write()
+		if err == nil {
+			var got string
+			got, err = fileHash(dst)
+			if err == nil && got != want {
+				err = fmt.Errorf("SHA-256 不符，预期 %s，实际 %s", want, got)
+			}
+		}
+		if err != nil {
+			failures = append(failures, fmt.Errorf("%s：%w", source, err))
+			return false
+		}
+		check("已修复", label, source+"，SHA-256 校验通过")
+		return true
+	}
+	if data, ok := backups[id+"/"+rel]; ok && try("内置备份", func() error { return os.WriteFile(dst, []byte(data), 0644) }) {
+		return nil
+	}
+	if role != "" && regular(src) && regular(src+".planes") && try("随包分组文件", func() error {
+		_, e := writeVerifiedCopy(src+".planes", dst, restorePlanes)
+		return e
+	}) {
+		return nil
+	}
+	var candidates []string
+	for _, root := range roots {
+		candidates = append(candidates, join(root, rel))
+	}
+	if role != "" {
+		for _, cache := range modelCaches() {
+			candidates = append(candidates, join(cache, "models", "SpireNet", filepath.Base(rel)))
+		}
+	}
+	for _, candidate := range distinct(candidates) {
+		if regular(candidate) && try("本机副本 "+candidate, func() error { _, e := copyFile(candidate, dst); return e }) {
+			return nil
+		}
+	}
+	if role != "" && allowModelDownload {
+		note("本机没有可用的" + role + "副本，正在从 SpireNet 官方 GitHub 补下该角色权重……")
+		if try("GitHub 下载", func() error { return fetchWeight(filepath.Base(rel), dst) }) {
+			return nil
+		}
+	}
+	return fmt.Errorf("%s 自动恢复未完成：%w", label, errors.Join(failures...))
 }
 
 // Reverse the installer-only grouping, including a final partial block.
@@ -349,10 +676,15 @@ func checkGame(bin, want string) error {
 			return fmt.Errorf("游戏是 v%s，此包适用于 v%s。请下载对应版本的安装包", got, want)
 		}
 		if got == want {
+			check("通过", "游戏版本", "v"+got+"  "+join(dir, "release_info.json"))
+			return nil
+		}
+		if got != "" {
+			check("未核实", "游戏版本", "检测到 v"+got+"，此包适用于 v"+want+"，请核对 Steam 分支")
 			return nil
 		}
 	}
-	fmt.Printf("未识别游戏版本，请确认当前游戏适用于 v%s。\n", want)
+	check("未核实", "游戏版本", "请确认当前游戏适用于 v"+want)
 	return nil
 }
 
@@ -379,7 +711,99 @@ func fileHash(path string) (string, error) {
 	return fmt.Sprintf("%x", h.Sum(nil)), nil
 }
 
-func updateMod(bin, resources, id string, owned files, install bool) error {
+// The builder checks this embedded copy against the same catalog used by the
+// in-game recovery code. A truncated package index cannot silently drop a role.
+//
+//go:embed SpireNet-v2.2.sha256
+var modelCatalog string
+
+const modelDir = "spirenet/models/"
+
+var roleNames = map[string]string{
+	"IRONCLAD": "铁甲战士", "SILENT": "静默猎手", "REGENT": "储君",
+	"NECROBINDER": "亡灵契约师", "DEFECT": "故障机器人", "FOOL": "愚者",
+}
+
+type weight struct{ role, name, hash string }
+
+func requiredWeights(game string, owned files) ([]weight, error) {
+	if game != "0.111.1" && game != "0.114.0" {
+		return nil, fmt.Errorf("未知的模型安装分支 v%s", game)
+	}
+	if owned[modelDir+"SHA256SUMS"] == "" {
+		return nil, errors.New("安装包缺少模型校验清单，请重新下载完整安装包")
+	}
+	var result []weight
+	seen := map[string]bool{}
+	for _, line := range strings.Split(modelCatalog, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			continue
+		}
+		if len(fields) != 2 {
+			return nil, errors.New("安装器内置模型清单格式错误")
+		}
+		hash, name := fields[0], fields[1]
+		role, _, _ := strings.Cut(name, "-")
+		if roleNames[role] == "" || seen[role] {
+			return nil, fmt.Errorf("安装器内置角色清单异常 %s", role)
+		}
+		seen[role] = true
+		if game == "0.111.1" && role == "FOOL" {
+			continue
+		}
+		if owned[modelDir+name] != hash {
+			return nil, fmt.Errorf("安装清单缺少%s权重或校验值不符（%s），请重新下载完整安装包", roleNames[role], name)
+		}
+		result = append(result, weight{roleNames[role], name, hash})
+	}
+	if len(seen) != len(roleNames) {
+		return nil, errors.New("安装器内置角色清单不完整")
+	}
+	return result, nil
+}
+
+// Read the actual restored .pt files back from disk before the atomic directory
+// switch. The streaming hash alone only covers the bytes sent to the writer.
+func verifyWeights(stage string, expected []weight) error {
+	dir := join(stage, modelDir)
+	data, err := os.ReadFile(join(dir, "SHA256SUMS"))
+	if err != nil {
+		return fmt.Errorf("无法读取模型校验清单：%w", err)
+	}
+	listed := files{}
+	for _, line := range strings.Split(string(data), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			continue
+		}
+		if len(fields) != 2 || listed[fields[1]] != "" {
+			return errors.New("模型校验清单有重复项或格式错误")
+		}
+		listed[fields[1]] = fields[0]
+	}
+	note("正在从磁盘重新读取 SpireNet v2.2 角色权重并核对 SHA-256……")
+	for i, w := range expected {
+		if listed[w.name] != w.hash {
+			return fmt.Errorf("%s的模型校验清单与安装器不符（%s）", w.role, w.name)
+		}
+		got, err := fileHash(join(dir, w.name))
+		if err != nil {
+			return fmt.Errorf("无法读取%s权重 %s，请检查文件是否被拦截：%w", w.role, w.name, err)
+		}
+		if got != w.hash {
+			return fmt.Errorf("%s权重损坏（%s），请重新下载并完整解压安装包", w.role, w.name)
+		}
+		check("通过", fmt.Sprintf("%d/%d %s", i+1, len(expected), w.role), w.name+"  SHA-256 "+got)
+	}
+	if len(listed) != len(expected) {
+		return errors.New("模型清单与游戏分支不匹配，请使用对应版本的完整安装包")
+	}
+	note(fmt.Sprintf("角色权重已全部通过校验（%d/%d）。", len(expected), len(expected)))
+	return nil
+}
+
+func updateMod(bin, resources, id string, owned files, install bool, weights []weight) error {
 	if len(owned) == 0 {
 		return errors.New("文件清单为空，请重新解压安装包")
 	}
@@ -540,12 +964,48 @@ func updateMod(bin, resources, id string, owned files, install bool) error {
 			if e != nil || !filepath.IsLocal(local) {
 				return errors.New("安装包文件路径无效")
 			}
-			have, e := installFile(join(resources, id, local), join(stage, local))
-			if e != nil {
-				return e
+			src, target := join(resources, id, local), join(stage, local)
+			have, e := installFile(src, target)
+			if e == nil && have != want {
+				e = fmt.Errorf("%s 校验失败，预期 %s，实际 %s", src, want, have)
 			}
-			if have != want {
-				return fmt.Errorf("文件校验失败，请重新解压：%s", rel)
+			if e != nil {
+				if err := restoreFile(src, target, id, rel, want, roots, weights, e); err != nil {
+					return err
+				}
+			}
+		}
+		if len(weights) > 0 {
+			if first := verifyWeights(stage, weights); first != nil {
+				// A scanner or another process may have changed a staged file
+				// after it was written. Retry just the affected files once.
+				note("磁盘复查失败，正在重新还原异常文件。")
+				paths := []string{modelDir + "SHA256SUMS"}
+				for _, w := range weights {
+					paths = append(paths, modelDir+w.name)
+				}
+				for _, rel := range paths {
+					dst, src, want := join(stage, rel), join(resources, id, rel), owned[rel]
+					if got, e := fileHash(dst); e == nil && got == want {
+						continue
+					}
+					if e := os.Remove(dst); e != nil && !os.IsNotExist(e) {
+						return errors.Join(first, e)
+					}
+					got, e := installFile(src, dst)
+					if e == nil && got == want {
+						continue
+					}
+					if e == nil {
+						e = fmt.Errorf("%s 校验失败，预期 %s，实际 %s", src, want, got)
+					}
+					if e = restoreFile(src, dst, id, rel, want, roots, weights, e); e != nil {
+						return errors.Join(first, e)
+					}
+				}
+				if err := verifyWeights(stage, weights); err != nil {
+					return fmt.Errorf("模型检查失败，未替换已有 Advisor 安装：%w", errors.Join(first, err))
+				}
 			}
 		}
 	}
@@ -575,7 +1035,7 @@ func updateMod(bin, resources, id string, owned files, install bool) error {
 		if err = os.Rename(archive, saved); err != nil {
 			return rollback(len(roots), err)
 		}
-		fmt.Println("额外文件已另存到", saved)
+		check("保留", "额外文件另存位置", saved)
 	} else if !os.IsNotExist(e) {
 		return rollback(len(roots), e)
 	}
@@ -593,7 +1053,7 @@ func updateMod(bin, resources, id string, owned files, install bool) error {
 // RuntimeFiles.Initialize uses Godot's user://SpireCoach. The game uses
 // SlayTheSpire2 under Roaming AppData (Windows) or Application Support (Mac).
 func checkCacheAccess(cache string) error {
-	for _, dir := range []string{cache, join(cache, "models", "AlphaDefect")} {
+	for _, dir := range []string{cache, join(cache, "models", "SpireNet"), join(cache, "models", "AlphaDefect")} {
 		if err := os.MkdirAll(dir, 0700); err != nil {
 			return err
 		}
@@ -665,17 +1125,20 @@ func prepareCache(cache string) error {
 	// Only change an existing, non-redirected model cache directory. Parents
 	// such as the game save directory require the player's system settings.
 	real, resolveErr := filepath.EvalSymlinks(folder)
-	if resolveErr == nil && real == folder && (folder == cache || folder == join(cache, "models") || folder == join(cache, "models", "AlphaDefect")) {
+	if resolveErr == nil && real == folder && (folder == cache || folder == join(cache, "models") || folder == join(cache, "models", "AlphaDefect") || folder == join(cache, "models", "SpireNet")) {
 		permission, settings := "修改", "属性 → 安全 → 编辑"
 		if runtime.GOOS == "darwin" {
 			permission, settings = "读与写", "显示简介 → 共享与权限"
 		}
-		fmt.Printf("请在「%s」中为运行游戏的账户授予「%s」权限。\n%s\n", settings, permission, folder)
+		fmt.Printf("缓存写入检查未通过。可授权安装器修复当前账户对此目录的访问。\n%s\n", folder)
 		if ask("是否自动为当前账户授予此权限？输入 1 授权，回车取消。") != "1" {
 			return err
 		}
 		if err := grantCacheAccess(folder); err != nil {
 			fmt.Printf("自动调整失败，请在「%s」中手动设置「%s」权限。%v\n", settings, permission, err)
+		} else if retry := probe(); retry == nil {
+			check("已修复", "缓存访问已恢复", folder)
+			return nil
 		}
 	}
 	return withFolderAccess(cache, probe)
@@ -711,7 +1174,8 @@ func withFolderAccess(dir string, operation func() error) error {
 			return err
 		}
 		folder := permissionFolder(dir, err)
-		fmt.Printf("系统拒绝访问：%v\n文件夹：%s\n", err, folder)
+		attempts = append(attempts, err.Error())
+		check("需处理", "无法读写目录，请检查文件占用或授权", folder)
 		if ask("输入 1 打开文件夹权限设置，回车取消安装：") != "1" {
 			return err
 		}
@@ -810,7 +1274,7 @@ func updateVC(inspect func(string) (string, error), download func(string) error,
 	if err != nil {
 		return err
 	}
-	fmt.Println("正在核对微软 VC++ x64，本机版本", old)
+	check("检测", "微软 VC++ x64 本机版本", old)
 	dir, err := os.MkdirTemp("", "AdvisorVC-")
 	if err != nil {
 		return err
@@ -818,9 +1282,11 @@ func updateVC(inspect func(string) (string, error), download func(string) error,
 	defer os.Remove(dir)
 	file := join(dir, "vc_redist.x64.exe")
 	defer os.Remove(file)
+	fmt.Println("正在从微软下载 VC++ x64 安装程序，下载后将验证数字签名并比较版本……")
 	if err = download(file); err != nil {
 		if vcAtLeast(old, vcBaseline) {
-			fmt.Println("未能联网核对最新版。本机已达到本包检查基线。")
+			check("可用", "微软 VC++ x64", "未能联网核对最新版，本机已达到本包基线。")
+			attempts = append(attempts, err.Error())
 			return nil
 		}
 		return err
@@ -832,20 +1298,20 @@ func updateVC(inspect func(string) (string, error), download func(string) error,
 	if !vcAtLeast(latest, vcBaseline) {
 		return errors.New("微软安装文件低于本包检查基线")
 	}
-	fmt.Println("微软签名版本", latest)
+	check("通过", "微软数字签名", latest)
 	if vcAtLeast(old, latest) {
-		fmt.Println("无需更新运行库。")
+		check("通过", "VC++ x64", "无需更新")
 		return nil
 	}
 	fmt.Println("正在安装 VC++ x64。请确认 Windows 授权提示。不会自动重启。")
 	code, err := install(file)
 	if code == 3010 || code == 1641 {
-		fmt.Println("运行库要求重启，请保存工作后手动重启 Windows。")
+		check("需处理", "运行库要求重启", "请保存工作后手动重启 Windows。")
 		return nil
 	}
 	current, readErr := inspect("")
 	if readErr == nil && vcAtLeast(current, latest) {
-		fmt.Println("已核实 VC++ x64", current)
+		check("已修复", "微软 VC++ x64 已更新", current)
 		return nil
 	}
 	return fmt.Errorf("运行库更新未通过复查，退出码 %d (%v)", code, err)
@@ -870,6 +1336,7 @@ func ensureVC() error {
 }
 
 func run() error {
+	note("AI 决策学习安装检测清单")
 	exe, err := os.Executable()
 	if err != nil {
 		return err
@@ -878,12 +1345,36 @@ func run() error {
 	if runtime.GOOS == "windows" {
 		resources = join(resources, "安装资源")
 	}
-	var b bundle
-	if readJSON(join(resources, "清单.json"), &b) != nil {
-		return errors.New("找不到安装清单，请先完整解压安装包")
+	b, err := loadPackage(resources)
+	if err != nil {
+		return err
 	}
+	attempts = append(attempts, fmt.Sprintf("Advisor %s / 游戏 %s / %s / %s\n%s", b.Version, b.GameVersion, runtime.GOOS, runtime.GOARCH, resources))
+	currentStep = "定位游戏和检查版本"
 	if b.Platform != runtime.GOOS {
 		return errors.New("安装包与操作系统不匹配")
+	}
+	check("通过", "安装器平台", runtime.GOOS+" / "+runtime.GOARCH)
+	check("目标", "Advisor "+b.Version, "游戏 v"+b.GameVersion)
+	if len(os.Args) == 2 && os.Args[1] == "--verify-package" {
+		// Exercise the packaged executable in a disposable game directory.
+		// No Steam discovery, system install, authorization prompt or download.
+		currentStep = "离线核验安装包"
+		weights, e := requiredWeights(b.GameVersion, b.Files[advisor])
+		if e != nil {
+			return e
+		}
+		tmp, e := os.MkdirTemp("", "Advisor-package-test-")
+		if e != nil {
+			return e
+		}
+		defer os.RemoveAll(tmp)
+		check("离线核验", "临时目录", "不检测真实游戏、系统运行库或玩家缓存")
+		inspectResources(tmp, resources, b, weights, true)
+		if e = updateMod(tmp, resources, base, b.Files[base], true, nil); e != nil {
+			return e
+		}
+		return updateMod(tmp, resources, advisor, b.Files[advisor], true, weights)
 	}
 	fmt.Printf("AI 决策学习 %s    游戏 v%s\n\n", b.Version, b.GameVersion)
 	libs := libraries(steamRoots())
@@ -891,13 +1382,17 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	if bin == "" {
+		note("已取消选择游戏。")
+		return nil
+	}
 	for p := bin; filepath.Dir(p) != p; p = filepath.Dir(p) {
 		if strings.EqualFold(filepath.Base(p), "steamapps") {
 			libs = distinct(append(libs, filepath.Dir(p)))
 			break
 		}
 	}
-	fmt.Println("游戏位置：", bin)
+	check("目标", "游戏目录", bin)
 	fmt.Println("1. 安装或更新\n2. 卸载 AI 决策学习\n0. 退出")
 	choice := ask("请选择：")
 	if choice == "0" || choice == "" {
@@ -906,8 +1401,13 @@ func run() error {
 	if choice != "1" && choice != "2" {
 		return errors.New("选项无效")
 	}
+	var weights []weight
 	if choice == "1" {
 		if err := checkGame(bin, b.GameVersion); err != nil {
+			return err
+		}
+		weights, err = requiredWeights(b.GameVersion, b.Files[advisor])
+		if err != nil {
 			return err
 		}
 		config, err := os.UserConfigDir()
@@ -916,20 +1416,47 @@ func run() error {
 		}
 		cache := join(config, "SlayTheSpire2", "SpireCoach")
 		fmt.Printf("安装需要读取随包模型、写入游戏模组目录 %s，并读写当前玩家的模型缓存 %s。\n", join(bin, "mods"), cache)
-		if ask("允许访问这些文件夹，并在 Windows 上从微软检查和按需更新 VC++ x64？输入 1 允许，回车取消：") != "1" {
+		fmt.Println("模型损坏时先尝试本地恢复。没有合格副本时，从 SpireNet 官方 GitHub 补下缺失角色的权重并校验。不会上传存档或报错。")
+		if ask("允许上述操作，并在 Windows 上从微软检查和按需更新 VC++ x64？输入 1 允许，回车取消：") != "1" {
 			return nil
 		}
-		if err := ensureVC(); err != nil {
-			return err
+		allowModelDownload = true
+		currentStep = "检查安装位置和游戏进程"
+		locationErr := inspectLocations(bin, resources, libs)
+		inspectResources(bin, resources, b, weights, false)
+		if locationErr != nil {
+			return locationErr
 		}
+		if running, e := gameRunning(bin); e != nil {
+			check("未核实", "游戏进程", "请确认已退出游戏。"+e.Error())
+		} else if running {
+			return errors.New("所选目录的游戏仍在运行，请正常退出游戏后重新安装")
+		} else {
+			check("通过", "游戏进程", "未发现所选目录中的游戏正在运行")
+		}
+		currentStep = "检查微软 VC++ x64"
+		if runtime.GOOS != "windows" {
+			check("跳过", "VC++ x64", "仅 Windows 需要")
+		}
+		if err := ensureVC(); err != nil {
+			return fmt.Errorf("微软 VC++ x64 检查或更新未完成：%w", err)
+		}
+		currentStep = "准备模型缓存"
 		if err := prepareCache(cache); err != nil {
 			local, locErr := os.UserCacheDir()
-			if locErr != nil || checkCacheAccess(join(local, "SpireCoach", "runtime")) != nil {
-				return fmt.Errorf("模型缓存访问检查失败：%w", err)
+			if locErr == nil {
+				locErr = checkCacheAccess(join(local, "SpireCoach", "runtime"))
 			}
-			fmt.Println("主缓存不可写，将使用备用运行目录。可选模型下载仍需主缓存权限。")
+			if locErr != nil {
+				return fmt.Errorf("模型缓存访问检查失败：%w", errors.Join(err, locErr))
+			}
+			attempts = append(attempts, err.Error())
+			check("已切换", "备用缓存可写", join(local, "SpireCoach", "runtime"))
+		} else {
+			check("通过", "主缓存读写", cache)
 		}
 	}
+	currentStep = "准备游戏目录"
 	lock := join(bin, ".ai-advisor-install-lock")
 	acquire := func() error { return os.Mkdir(lock, 0700) }
 	if choice == "1" {
@@ -941,17 +1468,20 @@ func run() error {
 		return fmt.Errorf("无法开始操作。请检查目录权限或其他安装器；若上次异常退出，可在关闭安装器后移除 %s：%w", lock, err)
 	}
 	defer os.Remove(lock)
+	check("通过", "安装目录写入和安装锁", bin)
 	if choice == "2" {
+		currentStep = "卸载 Advisor"
 		if ask("确认卸载？共享 BaseLib 和游戏存档会保留。输入 1 确认：") != "1" {
 			return nil
 		}
-		if err = updateMod(bin, resources, advisor, b.Files[advisor], false); err != nil {
+		if err = updateMod(bin, resources, advisor, b.Files[advisor], false, nil); err != nil {
 			return err
 		}
 		fmt.Println("卸载完成。")
 		return nil
 	}
 	mods := join(bin, "mods")
+	currentStep = "检查或安装 BaseLib"
 	var found []dependency
 	err = withFolderAccess(mods, func() error {
 		var scanErr error
@@ -962,12 +1492,17 @@ func run() error {
 		return err
 	}
 	for _, dep := range found {
-		fmt.Printf("检测到 BaseLib %s：%s\n", dep.version, dep.path)
+		status := "需更新"
+		if dep.usable {
+			status = "通过"
+		}
+		check(status, "BaseLib "+dep.version, dep.path)
 	}
 	if len(found) > 1 {
 		return errors.New("检测到多份 BaseLib，请只保留一份后再安装")
 	}
 	if len(found) == 0 || !found[0].usable {
+		check("需选择", "BaseLib", "需要 "+b.BaseVersion+" 或更高版本")
 		fmt.Printf("需要完整的 BaseLib %s 或更高版本。\n1. 打开 Steam 创意工坊订阅或更新\n2. 使用随包 BaseLib %s\n0. 取消\n", b.BaseVersion, b.BaseVersion)
 		switch ask("请选择：") {
 		case "1":
@@ -987,27 +1522,102 @@ func run() error {
 			if len(found) > 0 && !strings.EqualFold(found[0].path, join(bin, "mods", base)) {
 				return errors.New("已有其他位置的 BaseLib，请先更新或移除该副本，再安装随包版本")
 			}
-			if err = withFolderAccess(mods, func() error { return updateMod(bin, resources, base, b.Files[base], true) }); err != nil {
+			if err = withFolderAccess(mods, func() error { return updateMod(bin, resources, base, b.Files[base], true, nil) }); err != nil {
 				return err
 			}
-			fmt.Printf("已安装 BaseLib %s。\n", b.BaseVersion)
+			check("已安装", "BaseLib "+b.BaseVersion, join(mods, base))
 		default:
 			return nil
 		}
 	}
 	fmt.Println("正在复制并校验模组、模型和运行环境……")
-	if err = withFolderAccess(mods, func() error { return updateMod(bin, resources, advisor, b.Files[advisor], true) }); err != nil {
+	currentStep = "安装和校验 Advisor"
+	if err = withFolderAccess(mods, func() error { return updateMod(bin, resources, advisor, b.Files[advisor], true, weights) }); err != nil {
 		return err
 	}
-	fmt.Println("安装完成。请启动游戏，在模组列表中确认启用。")
+	check("完成", "已安装权重目录", join(mods, advisor, modelDir))
+	note("安装完成。请启动游戏，在模组列表中确认启用。")
 	return nil
 }
+func remedy(err error) string {
+	s := strings.ToLower(err.Error())
+	switch {
+	case strings.Contains(s, "仍在运行"):
+		return "请正常退出所选目录的游戏，再运行安装或更新。"
+	case strings.Contains(s, "移到 mods 外"):
+		return "将上面列出的解压包移到游戏目录外，保留下载文件，再运行新版顶层安装器。"
+	case strings.Contains(s, "无法识别已有清单") || strings.Contains(s, "模组清单无法识别"):
+		return "安装器保留了无法确认归属的目录。退出游戏，将该模组目录移到 mods 外备份，再运行安装器。"
+	case strings.Contains(s, "游戏是 v") || strings.Contains(s, "操作系统不匹配") || strings.Contains(s, "有效的游戏目录"):
+		return "请在 Steam 核对游戏分支和安装位置，再选择对应系统及游戏版本的安装包。"
+	case strings.Contains(s, "安装锁") || strings.Contains(s, "上次异常退出"):
+		return "请先关闭其他安装器。仅在确认没有安装任务后，按上方提示处理残留的安装锁。"
+	case strings.Contains(s, "disk full") || strings.Contains(s, "no space") || strings.Contains(s, "空间不足") || strings.Contains(s, "not enough space"):
+		return "请在游戏、系统临时目录所在磁盘腾出空间，再运行安装器。"
+	case errors.Is(err, fs.ErrPermission) || strings.Contains(s, "being used") || strings.Contains(s, "另一个进程"):
+		return "退出游戏和其他安装器，检查报错路径是否被占用、被隔离或不可写，然后重试。"
+	case strings.Contains(s, "vc++") || strings.Contains(s, "微软签名"):
+		return "检查网络和系统时间，从微软下载 x64 运行库并完成安装或修复，再运行安装器。不要运行签名无效的文件。\n" + vcURL
+	case strings.Contains(s, "github") || strings.Contains(s, "权重"):
+		return "检查网络、隔离记录和可用空间。也可将对应游戏分支的完整包重新解压到 mods 外，运行顶层安装器。不要单独改名或混用其他角色文件。"
+	case strings.Contains(s, "自动恢复") || strings.Contains(s, "清单") || strings.Contains(s, "校验"):
+		return "将对应系统和游戏分支的完整安装包重新解压到新的目录，保留安装器旁的安装资源，再运行安装或更新。"
+	case strings.Contains(s, "baselib"):
+		return "检查 BaseLib 版本和实际加载位置，只保留一份可用的依赖，再运行安装器。"
+	case strings.Contains(s, "选项无效") || strings.Contains(s, "请先") || strings.Contains(s, "请检查") || strings.Contains(s, "请退出"):
+		return "按上面的提示处理后重新运行安装器。"
+	default:
+		return ""
+	}
+}
+
+func saveChecklist(pattern, text string) string {
+	f, e := os.CreateTemp("", pattern)
+	if e != nil {
+		return ""
+	}
+	_, writeErr := f.WriteString(text)
+	closeErr := f.Close()
+	if writeErr != nil || closeErr != nil {
+		return ""
+	}
+	return f.Name()
+}
+
+func reportFailure(err error) {
+	help := remedy(err)
+	summary := "[需要操作] " + help
+	if help == "" {
+		summary = "[需要反馈] 请将完整错误和复现步骤反馈给作者。发送前可遮住用户名和个人目录。"
+	}
+	text := fmt.Sprintf("操作未完成（%s）\n%s\n\n完整错误\n%+v\n\n环境与处理记录\n%s\n", currentStep, summary, err, strings.Join(attempts, "\n"))
+	path := saveChecklist("Advisor-install-error-*.txt", text)
+	if help != "" {
+		first, _, _ := strings.Cut(err.Error(), "\n")
+		fmt.Fprintf(os.Stderr, "[需要操作] %s\n%s\n%s\n", currentStep, first, help)
+		if path == "" {
+			fmt.Fprintln(os.Stderr, text)
+		}
+	} else {
+		fmt.Fprintln(os.Stderr, text)
+	}
+	if path != "" {
+		fmt.Fprintln(os.Stderr, "检测清单和完整错误已保存到", path)
+	}
+}
+
 func main() {
 	err := run()
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "操作未完成：", err)
+		reportFailure(err)
+	} else if len(attempts) > 0 {
+		if path := saveChecklist("Advisor-install-check-*.txt", strings.Join(attempts, "\n")+"\n"); path != "" {
+			fmt.Println("检测清单已保存到", path)
+		}
 	}
-	ask("按回车关闭。")
+	if len(os.Args) != 2 || os.Args[1] != "--verify-package" {
+		ask("按回车关闭。")
+	}
 	if err != nil {
 		os.Exit(1)
 	}

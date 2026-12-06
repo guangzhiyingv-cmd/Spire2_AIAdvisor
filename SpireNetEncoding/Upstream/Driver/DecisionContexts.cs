@@ -245,8 +245,8 @@ public sealed class CardSelectContext
     public EnchantmentModel? Enchantment;
     public int EnchantmentAmount;
 
-    /// <summary>FromDeckForTransformation: optional deterministic transform preview mapper (e.g. Claws -> Maul).</summary>
-    public Func<CardModel, CardTransformation>? CardToTransformation;
+    /// <summary>Optional detached preview. Never pass the live selection callback here.</summary>
+    public Func<CardModel, CardModel?>? DetachedTransformPreview;
 
     /// <summary>
     /// The header the real screen shows, as localisation table + key (never the text): CardSelectorPrefs.Prompt when

@@ -149,7 +149,7 @@ internal sealed class SaveMonitor
             }
         } catch (Exception ex) {
             // Monitoring must never interrupt play or model updates.
-            if (!reportedError) GD.PushWarning("[AlphaDefectAdvisor] Save monitor: " + ex.GetType().Name);
+            if (!reportedError) RecentErrors.Record("存档监测","稍后会自动重查。若持续失败，请暂停推进，检查磁盘空间，保留原存档和备份。",ex);
             reportedError = true;
             nextRead = now + 5000;
         }

@@ -38,6 +38,8 @@ using Sts2Headless;
 
 namespace AlphaDefectAdvisor;
 
+internal sealed class SelectionChanged(string reason) : Exception(reason);
+
 internal static class Screens
 {
     static readonly Func<Task> NoAction = () => Task.CompletedTask;
@@ -99,6 +101,8 @@ internal static class Screens
             _ => null
         };
         if (d == null || d.Choices.Count == 0) return null;
+        if (d.Kind == DecisionKind.CardSelect)
+            selections.Add(d, CaptureSelection(screen!, view, d));
         if (d.Kind is DecisionKind.Map or DecisionKind.RestSite or DecisionKind.Rewards or DecisionKind.Shop or DecisionKind.Event or DecisionKind.Treasure)
             Potions(d, me, false, spireNet);
         return d;
@@ -345,7 +349,7 @@ internal static class Screens
     }
 
     // The command and its live overlay retain the same ordered options list.
-    // Keep the originating potion scoped to that choice, even after it leaves the belt.
+    // Keep the source scoped to that choice, even after a potion leaves the belt.
     static readonly ConditionalWeakTable<IReadOnlyList<CardModel>, SelectInfo> chooseOneInfo = new();
 
     [HarmonyPatch(typeof(CardSelectCmd), nameof(CardSelectCmd.FromChooseACardScreen))]
@@ -355,7 +359,52 @@ internal static class Screens
         {
             if (RunSession.TryAdvicePlayer(RunSession.State) == null) return;
             chooseOneInfo.AddOrUpdate(cards, new(null, null, nameof(CardSelectCmd.FromChooseACardScreen), null,
-                context.LastInvolvedModel as PotionModel));
+                PromptSource(context)));
+        }
+    }
+
+    static AbstractModel? PromptSource(PlayerChoiceContext? context) =>
+        context?.LastInvolvedModel ?? (context as HookPlayerChoiceContext)?.Source ??
+        (context as BranchingPlayerChoiceContext)?.Source;
+
+    // A pile/hand overlay does not retain the command that opened it. Capture the
+    // source before the first await, and only use it while that player's command
+    // is still waiting for the matching kind of selection.
+    [HarmonyPatch]
+    internal static class SelectionSource
+    {
+        sealed record Pending(string Kind, AbstractModel? Source, Task Lifetime);
+        static readonly ConditionalWeakTable<Player, List<Pending>> active = new();
+
+        static string? Kind(string method) => method switch {
+            "FromCombatPile" => "pile",
+            "FromHand" or "FromHandForDiscard" or "FromHandForUpgrade" => "hand",
+            "FromSimpleGrid" or "FromSimpleGridForRewards" => "grid",
+            _ => null
+        };
+
+        static IEnumerable<MethodBase> TargetMethods() =>
+            typeof(CardSelectCmd).GetMethods(BindingFlags.Public | BindingFlags.Static)
+                .Where(m => Kind(m.Name) != null && typeof(Task).IsAssignableFrom(m.ReturnType) &&
+                    m.GetParameters().Any(p => p.ParameterType == typeof(Player)));
+
+        static void Prefix(object[] __args, out AbstractModel? __state) =>
+            __state = __args.OfType<AbstractModel>().FirstOrDefault() ??
+                      PromptSource(__args.OfType<PlayerChoiceContext>().FirstOrDefault());
+
+        static void Postfix(MethodBase __originalMethod, object[] __args, AbstractModel? __state, Task __result)
+        {
+            if (__result == null || __result.IsCompleted || __args.OfType<Player>().FirstOrDefault() is not {} player) return;
+            var prompts = active.GetOrCreateValue(player);
+            prompts.RemoveAll(p => p.Lifetime.IsCompleted);
+            prompts.Add(new(Kind(__originalMethod.Name)!, __state, __result));
+        }
+
+        internal static AbstractModel? Current(Player? player, string method)
+        {
+            if (player == null || !active.TryGetValue(player, out var prompts)) return null;
+            prompts.RemoveAll(p => p.Lifetime.IsCompleted);
+            return prompts.LastOrDefault(p => p.Kind == Kind(method))?.Source;
         }
     }
 
@@ -367,7 +416,7 @@ internal static class Screens
 
         bool canSkip = screen._canSkip && screen._skipButton.IsEnabled && screen._skipButton.IsVisibleInTree();
         chooseOneInfo.TryGetValue(cards, out var info);
-        view.Selecting = new(cards, canSkip ? 0 : 1, 1, false,
+        view.Selecting = new(cards.ToArray(), canSkip ? 0 : 1, 1, false,
             info ?? new(null, null, nameof(CardSelectCmd.FromChooseACardScreen), null));
         var decision = new Decision(DecisionKind.CardSelect);
         foreach (var card in cards) decision.Choices.Add(Offer(ActionKind.SelectCard, card.Title, card));
@@ -376,8 +425,65 @@ internal static class Screens
         return decision;
     }
 
-    static Decision GridSelect(NCardGridSelectionScreen screen, RunSession view)
+    // Keep all physical cards, including duplicates coalesced later for scoring.
+    // Matching a label, position or number of selected cards is insufficient.
+    internal sealed record SelectionState(object Screen, object Prompt, object? Preview, object? Mapper,
+        CardModel[] Options, int[] Selected, (ActionKind Kind, object? Target)[] Actions)
     {
+        internal bool Matches(SelectionState? other) => other != null &&
+            ReferenceEquals(Screen,other.Screen) && ReferenceEquals(Prompt,other.Prompt) &&
+            ReferenceEquals(Preview,other.Preview) && ReferenceEquals(Mapper,other.Mapper) &&
+            Options.SequenceEqual(other.Options,ReferenceEqualityComparer.Instance) &&
+            Selected.SequenceEqual(other.Selected) && Actions.Length == other.Actions.Length &&
+            Actions.Zip(other.Actions).All(pair => pair.First.Kind == pair.Second.Kind &&
+                ReferenceEquals(pair.First.Target,pair.Second.Target));
+    }
+
+    static readonly ConditionalWeakTable<Decision,SelectionState> selections = new();
+    internal static SelectionState? SelectionOf(Decision d) => selections.TryGetValue(d,out var state) ? state : null;
+
+    static Control? ActivePreview(Node screen) =>
+        new[] { "_previewContainer", "_upgradeSinglePreviewContainer", "_upgradeMultiPreviewContainer" }
+            .Select(name => Field<Control>(screen, name)).FirstOrDefault(p => p?.IsVisibleInTree() == true);
+
+    static SelectionState CaptureSelection(IScreenContext screen, RunSession view, Decision d)
+    {
+        object prompt = screen;
+        if (screen is NCardGridSelectionScreen grid) prompt = grid._completionSource;
+        if (screen is NCombatRoom && NPlayerHand.Instance?._selectionCompletionSource is {} hand) prompt = hand;
+        var options = view.Selecting?.Options.ToArray() ?? throw new SelectionChanged("Missing card list");
+        if (screen is NDeckTransformSelectScreen) {
+            var player = RunSession.TryAdvicePlayer(RunSession.State) ?? throw new SelectionChanged("Player changed");
+            var deck = PileType.Deck.GetPile(player).Cards.ToHashSet<CardModel>(ReferenceEqualityComparer.Instance);
+            foreach (var card in options)
+                if (!deck.Contains(card)) throw new SelectionChanged($"Transform choice no longer in the local deck: {card}");
+        }
+        return new(screen,prompt,screen is NCardGridSelectionScreen g ? ActivePreview(g) : null,
+            (screen as NDeckTransformSelectScreen)?._cardToTransformation,options,view.SelectedIndices.ToArray(),
+            d.Choices.Select(c=>(c.Kind,c.A)).ToArray());
+    }
+
+    internal static void CheckSelection(Decision decision, IScreenContext? screen, Choice choice)
+    {
+        var before = SelectionOf(decision);
+        if (before == null || !ReferenceEquals(screen,before.Screen) ||
+            !ReferenceEquals(screen,ActiveScreenContext.Instance.GetCurrentScreen()))
+            throw new SelectionChanged("Active card screen changed");
+        var fresh = new RunSession();
+        var now = screen switch {
+            NCardGridSelectionScreen grid => GridSelect(grid,fresh),
+            NChooseACardSelectionScreen one => ChooseOne(one,fresh),
+            NCombatRoom when NPlayerHand.Instance is {IsInCardSelection:true} hand => HandSelect(hand,fresh),
+            _ => null
+        };
+        if (now == null || !before.Matches(CaptureSelection(screen!,fresh,now)) ||
+            !now.Choices.Any(c=>c.Kind==choice.Kind && ReferenceEquals(c.A,choice.A)))
+            throw new SelectionChanged($"Selection changed before input: {choice.Kind} {choice.A}");
+    }
+
+    static Decision? GridSelect(NCardGridSelectionScreen screen, RunSession view)
+    {
+        if (screen._completionSource.Task.IsCompleted || screen._peekButton.IsPeeking) return null;
         var cards = Field<IReadOnlyList<CardModel>>(screen, "_cards") ?? [];
         if (screen is NCombatPileCardSelectScreen)
             cards = Visible<NGridCardHolder>(screen).Select(h => h.CardModel).Distinct().ToList();
@@ -389,20 +495,40 @@ internal static class Screens
     static Decision Selection(Node screen, IReadOnlyList<CardModel> cards, RunSession view, string method)
     {
         var prefs = Field<CardSelectorPrefs>(screen, "_prefs");
-        var selected = Field<IEnumerable<CardModel>>(screen, "_selectedCards")?.ToHashSet() ?? [];
-        var options = cards.Concat(selected).Distinct().ToList();
-        view.Selecting = new(options, prefs.MinSelect, prefs.MaxSelect, prefs.Cancelable,
-            new(prefs.Prompt?.LocTable, prefs.Prompt?.LocEntryKey, method, Field<EnchantmentModel>(screen, "_enchantment")));
+        var selected = (Field<IEnumerable<CardModel>>(screen, "_selectedCards") ?? [])
+            .ToHashSet<CardModel>(ReferenceEqualityComparer.Instance);
+        var options = cards.Concat(selected).Distinct<CardModel>(ReferenceEqualityComparer.Instance).ToList();
+        // Once the smith screen is open, rank the actual upgrades. The player
+        // can still use the game's Back button to reconsider the camp action.
+        bool smith = screen is NDeckUpgradeSelectScreen && RunSession.State?.CurrentRoom is MegaCrit.Sts2.Core.Rooms.RestSiteRoom && options.Count > 0;
+        bool cancelable = prefs.Cancelable && !smith;
+        view.Selecting = new(options, prefs.MinSelect, prefs.MaxSelect, cancelable,
+            new(prefs.Prompt?.LocTable, prefs.Prompt?.LocEntryKey, method, Field<EnchantmentModel>(screen, "_enchantment"),
+                SelectionSource.Current(RunSession.TryAdvicePlayer(RunSession.State),
+                    screen is NSimpleCardSelectScreen ? "FromSimpleGrid" : method)));
         view.SelectedIndices = options.Select((c,i) => selected.Contains(c) ? i : -1).Where(i => i >= 0).ToList();
         var d = new Decision(DecisionKind.CardSelect) { Selected = selected.Count };
+        // Grid and preview each have a check mark. While a preview is open,
+        // underlying grid buttons can still be visible and enabled.
+        var preview = ActivePreview(screen);
+        var confirms = Visible<NConfirmButton>(preview ?? screen).Where(b => b.IsEnabled).Take(2).ToArray();
+        if (confirms.Length > 1) throw new SelectionChanged("Multiple active confirm buttons in the same selection layer");
+        var confirm = confirms.SingleOrDefault();
+        if (preview != null) {
+            if (confirm != null && selected.Count >= prefs.MinSelect && selected.Count != 0)
+                d.Choices.Add(Offer(ActionKind.ConfirmSelection, Ui.T("确认选择", "Confirm"), confirm));
+            return d;
+        }
         bool upgrade = method.Contains("ForUpgrade");
         if (selected.Count < prefs.MaxSelect)
             foreach (var c in options.Where(c => !selected.Contains(c)))
                 d.Choices.Add(Offer(ActionKind.SelectCard, c.Title, c, upgrade ? Observation.UpgradedCopy(c) : null));
-        if (selected.Count >= prefs.MinSelect && Visible<NConfirmButton>(screen).Any(b => b.IsEnabled))
-            d.Choices.Add(Offer(ActionKind.ConfirmSelection, Ui.T("确认选择", "Confirm")));
-        if (prefs.Cancelable && selected.Count == 0 && Visible<NBackButton>(screen).Any(b => b.IsEnabled))
-            d.Choices.Add(Offer(ActionKind.Leave, Ui.T("取消选择", "Cancel")));
+        if (selected.Count >= prefs.MinSelect && confirm != null)
+            d.Choices.Add(Offer(ActionKind.ConfirmSelection, Ui.T("确认选择", "Confirm"), confirm));
+        if (cancelable && selected.Count == 0) {
+            var back = Visible<NBackButton>(screen).Where(b=>b.IsEnabled).Take(2).ToArray();
+            if (back.Length==1) d.Choices.Add(Offer(ActionKind.Leave, Ui.T("取消选择", "Cancel"),back[0]));
+        }
         return d;
     }
 }

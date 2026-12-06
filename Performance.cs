@@ -6,6 +6,7 @@ internal static class Performance
 {
     internal static bool Running { get; private set; }
     internal static string Status { get; private set; } = "";
+    internal static ModelDiagnostic? Failure { get; private set; }
     internal sealed record Measurement(double Median, double P95, double ModelMedian, double Cpu, long Memory, int ComputeThreads, int ProcessThreads);
     internal static IReadOnlyList<Measurement> Results { get; private set; } = [];
     internal static string ModelName { get; private set; } = "";
@@ -13,6 +14,7 @@ internal static class Performance
     internal static void Run()
     {
         if (Running) return;
+        Failure=null;
         var options=AdvisorSettings.Options("IRONCLAD");
         if (options == null) {
             Results = [];
@@ -21,6 +23,8 @@ internal static class Performance
             return;
         }
         bool zh=Ui.Chinese;
+        string game=MegaCrit.Sts2.Core.Debug.ReleaseInfoManager.Instance.ReleaseInfo?.Version ?? "?";
+        string mod=AdvisorPanel.ModVersion.Value;
         ModelName=options.DisplayName + (options.Model.Length > 0 ? " · " + Path.GetFileName(options.Model) : "");
         Results=[];
         Running=true;
@@ -28,6 +32,7 @@ internal static class Performance
         Updated?.Invoke();
         _=Task.Run(()=> {
             string result;
+            ModelDiagnostic? failure=null;
             var measurements=new List<Measurement>();
             var worker=new ClockedWorker(RuntimeFiles.Mod);
             try {
@@ -53,9 +58,15 @@ internal static class Performance
                 }
                 File.WriteAllLines(Path.Combine(RuntimeFiles.Cache,"benchmark.txt"),rows);
                 result="";
-            } catch(Exception ex){result=ex.GetBaseException().Message;measurements.Clear();}
+            } catch(Exception ex){
+                failure=ModelDiagnostic.Create(ex,"benchmark","IRONCLAD",options.Family,game,mod,zh);
+                RecentErrors.Remember(failure);
+                result=(failure.NeedsFeedback ? (zh?"需要反馈  ":"Please report  ") : (zh?"需要操作  ":"Action needed  "))+failure.Problem+
+                    "\n"+failure.Remedy;
+                measurements.Clear();
+            }
             finally{worker.Close();}
-            Callable.From(()=>{Running=false;Status=result;Results=measurements;Updated?.Invoke();}).CallDeferred();
+            Callable.From(()=>{Running=false;Failure=failure;Status=result;Results=measurements;Updated?.Invoke();}).CallDeferred();
         });
     }
 }
