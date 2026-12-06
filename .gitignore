@@ -8,3 +8,6 @@ __pycache__/
 
 # Full checkpoints ship in release archives. Keep the verified manifest in Git.
 /spirenet/models/*.pt
+
+# Local maintenance journal
+/AGENTS.md

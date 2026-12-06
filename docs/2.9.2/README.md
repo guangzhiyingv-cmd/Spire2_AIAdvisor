@@ -12,8 +12,8 @@
 
 | 2.9.1 | 2.9.2 |
 | --- | --- |
-| ![旧面板](docs/2.9.2/panel-before.png) | ![新面板](docs/2.9.2/panel-after.png) |
-| ![旧胜率](docs/2.9.2/win-before.png) | ![新胜率](docs/2.9.2/win-after.png) |
+| ![旧面板](panel-before.png) | ![新面板](panel-after.png) |
+| ![旧胜率](win-before.png) | ![新胜率](win-after.png) |
 
 图片均取自游戏帧的相同区域。若阅读器缩小了图片，可打开原图查看。
 
@@ -33,4 +33,4 @@
 
 2.9.1 用户可退出游戏，将增量包中的 AlphaDefectAdvisor 文件夹合并到游戏的 mods 文件夹。重启游戏即可，无需另装字体。模型权重和抓牌表沿用 2.9.1。
 
-[查看 4K 评价报告实拍](docs/2.9.2/report-4k.png)
+[查看 4K 评价报告实拍](report-4k.png)

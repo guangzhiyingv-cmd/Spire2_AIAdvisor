@@ -1,11 +1,13 @@
 # 在 Mac 上接手《杀戮尖塔 2》AI 决策学习
 
+> 归档于 2.8.2。下文路径和命令对应该标签。当前目录结构见[开发指南](README.md)。
+
 在 **Apple 芯片 Mac** 上可以修改模组、运行安装器测试，并生成 Windows x64 和 macOS arm64 两套安装器。只改安装器时，装好 Git 和 Go 即可开始。改游戏逻辑时，再准备 .NET 9 SDK 和对应游戏版本的程序集。
 
 ## 第一次打开项目
 
 ```sh
-git clone --branch main https://github.com/zyf072/Spire2_AIAdvisor.git
+git clone --branch v2.8.2 https://github.com/zyf072/Spire2_AIAdvisor.git
 cd Spire2_AIAdvisor
 repo="$(pwd -P)"
 work="$HOME/Spire2-build/2.8.2"
@@ -73,7 +75,7 @@ Mac ZIP 顶层的 `安装或卸载.command` 会启动 `安装资源/安装程序
 | 游戏分支 | 对应源码 | 构建选项 | 发布包中应更新的文件 |
 | --- | --- | --- | --- |
 | Beta `v0.114.0` | 仓库根目录 | 默认 | `AlphaDefectAdvisor-0.114.0.bin` |
-| 正式版 `v0.111.1` | [正式版 2.8.2 源码快照](distribution/sources/stable-adapter-2.8.2-v0.111.1.zip) | `-p:DefineConstants=STS2_STABLE` | `AlphaDefectAdvisor-0.111.1.bin` |
+| 正式版 `v0.111.1` | [正式版 2.8.2 源码快照](../../distribution/sources/stable-adapter-2.8.2-v0.111.1.zip) | `-p:DefineConstants=STS2_STABLE` | `AlphaDefectAdvisor-0.111.1.bin` |
 
 **准备引用。** 在 Steam 用「管理 → 浏览本地文件」找到对应版本的游戏。在终端把游戏目录拖到 `find` 命令后，查找 `sts2.dll`。将同时含有 `sts2.dll`、`GodotSharp.dll`、`0Harmony.dll` 的目录设为 `game_dir`。BaseLib v3.4.8 可以直接从对应的安装包取出。以下以正式版为例：
 
@@ -111,7 +113,7 @@ dotnet build "$stable/AlphaDefectAdvisor.csproj" -c Release \
 
 ### 构建带复盘和 SpireNet v2.2 的开发版
 
-构建 3.0.1 时请将上面的 BaseLib 引用换成 v3.4.9。正式版请将解压来源换成 [正式版适配器快照](distribution/sources/stable-adapter-3.0.1-v0.111.1.zip)，解压到新的工作目录。Beta 直接编译当前源码。两个版本都要同时更新适配器、设置 PCK、字体、`cardstats/card-picks-v1.json.gz`、`worker.py` 和整个新版推理目录。请按 `spirenet/models/SHA256SUMS` 准备 1207 六份权重，勿混用已发布的 2.8.2 权重。保留两份 .table 文件，跳过旧的 .pyd 和 catalog_features.npz。在已安装推理依赖的环境运行 `python distribution/test-win-estimate.py`，可核对六个角色的胜率及行动概率。
+构建 3.0.1 时请将上面的 BaseLib 引用换成 v3.4.9。正式版请将解压来源换成 [正式版适配器快照](../../distribution/sources/stable-adapter-3.0.1-v0.111.1.zip)，解压到新的工作目录。Beta 直接编译当前源码。两个版本都要同时更新适配器、设置 PCK、字体、`cardstats/card-picks-v1.json.gz`、`worker.py` 和整个新版推理目录。请按 `spirenet/models/SHA256SUMS` 准备 1207 六份权重，勿混用已发布的 2.8.2 权重。保留两份 .table 文件，跳过旧的 .pyd 和 catalog_features.npz。在已安装推理依赖的环境运行 `python distribution/test-win-estimate.py`，可核对六个角色的胜率及行动概率。
 
 ## 发布前核对
 

@@ -1,6 +1,6 @@
 # Run with PowerShell 7.5+ (no game installation required).
 $ErrorActionPreference = 'Stop'
-$source = Get-Content (Join-Path $PSScriptRoot '../ModelDiagnostic.cs') -Raw
+$source = Get-Content (Join-Path $PSScriptRoot '../src/Runtime/ModelDiagnostic.cs') -Raw
 Add-Type -TypeDefinition ("#nullable enable annotations`n" + "using System; using System.IO; using System.Linq; using System.Collections.Generic; " + $source + @'
 public static class DiagnosisTests
 {

@@ -4,7 +4,7 @@ param([string]$Dotnet='dotnet',[switch]$Online,[string]$Models)
 $ErrorActionPreference='Stop'
 $root=(Resolve-Path "$PSScriptRoot/..").Path
 $test=New-Item -ItemType Directory (Join-Path ([IO.Path]::GetTempPath()) ("advisor-weight-test-"+[guid]::NewGuid()))
-Copy-Item "$root/WeightRecovery.cs","$root/spirenet/models/SHA256SUMS" $test
+Copy-Item "$root/src/Runtime/WeightRecovery.cs","$root/spirenet/models/SHA256SUMS" $test
 @'
 <Project Sdk="Microsoft.NET.Sdk">
 <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net9.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable></PropertyGroup>

@@ -1,6 +1,6 @@
 # PowerShell 7.5+. Isolated synthetic checkpoints, no game files required.
 $ErrorActionPreference = 'Stop'
-$source = Get-Content (Join-Path $PSScriptRoot '../PendingCheckpoint.cs') -Raw
+$source = Get-Content (Join-Path $PSScriptRoot '../src/Saves/PendingCheckpoint.cs') -Raw
 $imports = 'using System; using System.IO; using System.Collections.Generic; using System.Linq;'
 Add-Type -TypeDefinition ($imports + $source + @'
 public static class RecoveryTests
