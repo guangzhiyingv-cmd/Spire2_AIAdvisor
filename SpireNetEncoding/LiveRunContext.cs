@@ -28,13 +28,17 @@ public sealed class RunContext(RunState run)
             if (i != actor) yield return i;
     }
 
+    internal static IReadOnlyList<Player> PlayersForView(IReadOnlyList<Player> players, int localSeat)
+    {
+        if ((uint)localSeat >= (uint)players.Count) throw new InvalidOperationException("Local player unavailable");
+        return players.Count <= 4 ? players :
+            new[] { players[0], players[1], players[2], players[Math.Max(3, localSeat)] };
+    }
+
     internal int SelectView(int localSeat)
     {
-        var players = Run.Players;
-        if ((uint)localSeat >= (uint)players.Count) throw new InvalidOperationException("Local player unavailable");
+        ModelPlayers = PlayersForView(Run.Players, localSeat);
         fourthGameSeat = Math.Max(3, localSeat);
-        ModelPlayers = players.Count <= 4 ? players :
-            new[] { players[0], players[1], players[2], players[fourthGameSeat] };
         return Math.Min(localSeat, 3);
     }
     public EpisodeCounters Counters { get; } = new();

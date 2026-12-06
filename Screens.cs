@@ -263,24 +263,35 @@ internal static class Screens
         return d;
     }
 
-    // ForceClick uses the same synchronizer as a player click and disables the
-    // button before awaiting the reward. Never click through a follow-up choice.
-    static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Reward, object> claimed = new();
-    internal static string? ClaimCombatReward(Player me)
+    // Use the reward set, not the order or enabled state of its buttons. A
+    // disabled button can still be resolving gold or an on-obtain relic effect.
+    internal static Reward? NextCombatReward(IEnumerable<Reward> rewards, bool gold, bool relics)
     {
-        if (ActiveScreenContext.Instance.GetCurrentScreen() is not NRewardsScreen screen ||
-            Field<RewardsSet>(screen, "_rewardsSet") is not { Room: MegaCrit.Sts2.Core.Rooms.CombatRoom } set || set.Player != me) return null;
-        foreach (var button in Visible<NRewardButton>(screen)) {
-            if (!button.IsEnabled || button.Reward is not { SuccessfullySelected: false, ParentRewardSet: null } reward ||
-                !set.Rewards.Contains(reward) || claimed.TryGetValue(reward, out _)) continue;
-            if (!(reward is GoldReward && AdvisorSettings.AutoCombatGold ||
-                  reward is RelicReward && AdvisorSettings.AutoCombatRelics)) continue;
-            string name = reward.Description.GetFormattedText();
-            claimed.Add(reward, new object());
-            button.ForceClick();
-            return name;
+        Reward? relic = null;
+        foreach (var reward in rewards) {
+            if (reward.SuccessfullySelected || reward.ParentRewardSet != null) continue;
+            if (gold && reward is GoldReward) return reward;
+            if (relics && reward is RelicReward) relic ??= reward;
         }
-        return null;
+        return relic;
+    }
+
+    static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Reward, object> claimed = new();
+    internal static string ClaimCombatReward(RewardsSet set, Reward reward)
+    {
+        string waiting = Ui.T("等待奖励结算…", "Waiting for rewards…");
+        if (NGame.Instance?.Transition?.InTransition == true ||
+            ActiveScreenContext.Instance.GetCurrentScreen() is not NRewardsScreen screen ||
+            !ReferenceEquals(Field<RewardsSet>(screen, "_rewardsSet"), set) ||
+            reward.SuccessfullySelected || !set.Rewards.Contains(reward)) return waiting;
+        var button = Visible<NRewardButton>(screen).FirstOrDefault(b => ReferenceEquals(b.Reward, reward));
+        if (button == null || !button.IsEnabled) return waiting;
+        string name = reward.Description.GetFormattedText();
+        if (claimed.TryGetValue(reward, out _))
+            return Ui.T($"请确认领取{name}", $"Please finish claiming {name}");
+        claimed.Add(reward, new object());
+        button.ForceClick();
+        return Ui.T($"领取{name}", $"Claim {name}");
     }
 
     static Decision Rewards(NRewardsScreen screen, Player me)
@@ -293,7 +304,8 @@ internal static class Screens
         foreach (var button in Visible<NRewardButton>(screen)) {
             if (!button.IsEnabled || button.Reward is not { SuccessfullySelected: false } reward) continue;
             available.Add(reward);
-            // The game keeps skipped cards on screen so the player can reconsider.
+            // A completed skip remains clickable for manual reconsideration.
+            // Do not send F7 back into that same completed choice.
             if (reward is not CardReward || set.DisallowSkipping || !screen._skippedRewardButtons.Contains(button))
                 d.Choices.Add(Offer(ActionKind.TakeReward, reward.Description.GetFormattedText(), reward));
             if (reward is CardReward cr) foreach (var c in cr.Cards) d.Shown.Add((c, Observation.RewardZone(set, cr), 0));

@@ -99,7 +99,7 @@ def main():
     for path in (SP/"spire").glob("*.py"):
         files["spirenet/spire/"+path.name] = path
     for name in ("LICENSE", "LICENSE-SpireAdvisor.txt", "NOTICE.txt", "policy.py", "vocab.json",
-                 "catalog.table", "removal-ratings.table", "models/SHA256SUMS"):
+                 "catalog.table", "removal-ratings.table", "fair-localization-eng.json", "models/SHA256SUMS"):
         files["spirenet/"+name] = SP/name
     rows = (SP/"models/SHA256SUMS").read_text(encoding="ascii").splitlines()
     if len(rows) != 6:

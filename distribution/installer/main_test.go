@@ -428,8 +428,14 @@ func TestPreviousPackageUpgrade(t *testing.T) {
 				t.Fatal(err)
 			}
 		} else {
-			if previous.GameVersion != b.GameVersion || previous.Platform != b.Platform || previous.Version == b.Version {
-				t.Fatal("expected two versions for the same game branch and platform")
+			if previous.GameVersion != b.GameVersion || previous.Platform != b.Platform {
+				t.Fatal("expected the same game branch and platform")
+			}
+			// A republished build can keep its version. In that case require a
+			// different adapter so reinstalling the old files cannot pass.
+			adapter := advisor + "-" + strings.TrimPrefix(b.GameVersion, "v") + ".bin"
+			if previous.Version == b.Version && previous.Files[advisor][adapter] == b.Files[advisor][adapter] {
+				t.Fatal("expected a different adapter for a same-version upgrade")
 			}
 			put(t, settings, `{"keep":true}`)
 		}

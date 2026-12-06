@@ -14,6 +14,7 @@ from spire.tokenize import Tokenizer, TokenizerConfig
 from spire.vocab import Catalog, Vocab
 
 BASE = Path(__file__).resolve().parent
+DESCRIPTION_HASH = "dae3f5c34f045ef580fe2ae7731383d3eae8831fa8363829cca35f47e63373b2"
 
 
 def _checkpoints():
@@ -44,6 +45,9 @@ class Policy:
     def __init__(self, character, *, optimized=True, checkpoint_path=None):
         if character not in WEIGHTS:
             raise ValueError(f"SpireNet v2.2 has no {character} weights")
+        descriptions = BASE / "fair-localization-eng.json"
+        if not descriptions.is_file() or hashlib.sha256(descriptions.read_bytes()).hexdigest() != DESCRIPTION_HASH:
+            raise ValueError(f"事件描述表缺失或损坏，请使用完整安装包执行「安装或更新」。Missing or damaged event data. Reinstall from the full package. {descriptions}")
         filename = WEIGHTS[character]
         path = Path(checkpoint_path) if checkpoint_path else BASE / "models" / filename
         with path.open("rb") as fh:

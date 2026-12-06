@@ -1,12 +1,37 @@
 """Check both HUD numbers against one actual SpireNet forward per bundled frame."""
+import json
+import os
 import sys
+import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 import torch
 
-ROOT = Path(__file__).resolve().parents[1] / "spirenet"
+ROOT = (Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parents[1]) / "spirenet"
 sys.path.insert(0, str(ROOT))
+import policy
 from policy import Policy, WEIGHTS
+from spire.tactical_mech import load_localization_tables
+
+# Never silently fall back to a developer's external game data. Test the same
+# resolution used by the worker, including a conflicting environment override.
+with tempfile.TemporaryDirectory() as tmp:
+    other = Path(tmp) / "fair-localization-eng.json"
+    bundled = json.loads((ROOT / other.name).read_text(encoding="utf-8"))["tables"]
+    assert bundled["events"] and bundled["ancients"]
+    with patch.object(policy, "BASE", Path(tmp)):
+        for damaged in (False, True):
+            if damaged:
+                other.write_text('{"tables": {}}', encoding="utf-8")
+            try:
+                Policy("IRONCLAD")
+            except ValueError as exc:
+                assert "Missing or damaged event data" in str(exc), exc
+            else:
+                raise AssertionError("Missing or invalid event data accepted")
+    with patch.dict(os.environ, SPIREHOST_LOCALIZATION=str(other)):
+        assert load_localization_tables() == bundled
 
 torch.set_num_threads(3)
 for role in WEIGHTS:

@@ -289,21 +289,21 @@ internal sealed class Controller
             Decision? decision = null;
             if (onRewards) {
                 decision = Screens.ReadForModel(me, view, options?.Family == "spirenet", full.Active);
-                // Both the free-reward shortcut and full control can click gold. Gate both
-                // here, then rediscover the live screen and choices on every subsequent tick.
-                if (allowAutomatic && (AdvisorSettings.AutoCombatGold || full.Active) &&
-                    RunSession.TrySoloPlayer(state)==me && RewardsFlow.ActiveSet?.Room is CombatRoom room &&
-                    decision?.Choices.Any(c=>c.Kind==ActionKind.TakeReward && c.A is GoldReward)==true &&
-                    beforeGold.WaitFor(state,room) is string pendingSave) {
-                    Wait(pendingSave);
-                    return;
-                }
-                if (allowAutomatic && decision != null && RunSession.TrySoloPlayer(state) == me &&
-                    Screens.ClaimCombatReward(me) is string reward) {
-                    mapRecommendation.Clear();
-                    lastKey = null;
-                    panel.Show(Title(DecisionKind.Rewards), Ui.T($"领取{reward}", $"Claim {reward}"));
-                    next = now + 350;
+                // Even while F7 is cooling down, never score the pre-claim deck.
+                // SuccessfullySelected is set after the game's reward hooks finish.
+                if (live && RunSession.TrySoloPlayer(state) == me &&
+                    RewardsFlow.ActiveSet is { Room: CombatRoom room } set && set.Player == me &&
+                    Screens.NextCombatReward(set.Rewards, full.Active || AdvisorSettings.AutoCombatGold,
+                        full.Active || AdvisorSettings.AutoCombatRelics) is { } priority) {
+                    pendingKey = lastKey = null;
+                    refreshOnResult = false;
+                    next = now + 50;
+                    if (!allowAutomatic) return;
+                    if (priority is GoldReward && beforeGold.WaitFor(state,room) is string pendingSave) {
+                        Wait(pendingSave);
+                        return;
+                    }
+                    panel.Show(Title(DecisionKind.Rewards), Screens.ClaimCombatReward(set, priority));
                     return;
                 }
                 if (decision != null && GoldIndex(decision) is int gold) {
@@ -332,6 +332,17 @@ internal sealed class Controller
             // Warm the worker early, but only score review decisions in silent mode.
             // Reading rewards above preserves context for the subsequent card pick.
             if (reviewOnly && (onRewards || !Screens.IsReviewScreen())) return;
+            // Gate both forced actions and scored actions, including completed
+            // worker results. Never carry a pre-animation choice into F7/F8.
+            var seats = SpireHost.Driver.RunContext.PlayersForView(state.Players, state.GetPlayerSlotIndex(me));
+            if (RelicCounterWait.Any(seats)) {
+                pendingKey = lastKey = null;
+                previousSelection = null;
+                refreshOnResult = false;
+                next = now + 32;
+                Wait(Ui.T("等待遗物计数更新…", "Waiting for relic counters…"));
+                return;
+            }
             if (!onRewards) decision = Screens.ReadForModel(me, view, options.Family == "spirenet", full.Active);
             var selection = decision == null ? null : Screens.SelectionOf(decision);
             if (selection != null && !selection.Matches(previousSelection)) {

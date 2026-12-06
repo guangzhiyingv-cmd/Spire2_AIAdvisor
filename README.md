@@ -4,14 +4,20 @@
 
 本次修复了 F7 多选卡牌确认、联机火堆和锻造选牌问题，补全了「头槌」等选牌的来源。新增独立高亮和胜率开关。安装时逐角色核验权重，运行中缺失也会尝试自动恢复。
 
+**2026 年 12 月 6 日补发 3.0.1**
+
+补齐事件与先古之民描述表。单人 F7 战后按金币、遗物、卡牌的顺序处理奖励。铁棒、双截棍等遗物触发时，AI 等计数稳定后再判断。模型权重未变。
+
+版本号仍为 3.0.1。已安装首批手动版的玩家请退出游戏，重新下载对应安装包，解压到游戏目录外，运行顶层「安装或卸载」，选择「安装或更新」。
+
 [3.0.1 更新说明](docs/3.0.1/发布声明.md) · [完整改动与排障](docs/3.0.1/修复与种子对照.md) · [核验记录](docs/3.0.1/核验记录.md) · [Steam 创意工坊](https://steamcommunity.com/sharedfiles/filedetails/?id=3846750678&l=schinese)
 
 ## 下载与安装
 
 | 游戏版本 | Windows x64 | Mac（Apple 芯片） |
 | --- | --- | --- |
-| 正式版 v0.111.1（五角色） | [下载 472.4 MB](https://github.com/zyf072/Spire2_AIAdvisor/releases/download/v3.0.1/AIAdvisor-3.0.1-Stable-v0.111.1-Windows-x64.zip) | [下载 496.5 MB](https://github.com/zyf072/Spire2_AIAdvisor/releases/download/v3.0.1/AIAdvisor-3.0.1-Stable-v0.111.1-macOS-Apple-Silicon.zip) |
-| 测试版 v0.114.0（含愚者） | [下载 542.3 MB](https://github.com/zyf072/Spire2_AIAdvisor/releases/download/v3.0.1/AIAdvisor-3.0.1-Beta-v0.114.0-Windows-x64.zip) | [下载 566.3 MB](https://github.com/zyf072/Spire2_AIAdvisor/releases/download/v3.0.1/AIAdvisor-3.0.1-Beta-v0.114.0-macOS-Apple-Silicon.zip) |
+| 正式版 v0.111.1（五角色） | [下载 472.6 MB](https://github.com/zyf072/Spire2_AIAdvisor/releases/download/v3.0.1/AIAdvisor-3.0.1-Stable-v0.111.1-Windows-x64.zip) | [下载 496.7 MB](https://github.com/zyf072/Spire2_AIAdvisor/releases/download/v3.0.1/AIAdvisor-3.0.1-Stable-v0.111.1-macOS-Apple-Silicon.zip) |
+| 测试版 v0.114.0（含愚者） | [下载 542.4 MB](https://github.com/zyf072/Spire2_AIAdvisor/releases/download/v3.0.1/AIAdvisor-3.0.1-Beta-v0.114.0-Windows-x64.zip) | [下载 566.5 MB](https://github.com/zyf072/Spire2_AIAdvisor/releases/download/v3.0.1/AIAdvisor-3.0.1-Beta-v0.114.0-macOS-Apple-Silicon.zip) |
 
 ## 重要通知
 
@@ -65,7 +71,7 @@ Windows 上若游戏提示 DLL 初始化失败，可在资源管理器打开 %AP
 
 **更新或卸载**时先退出游戏。用新版安装包运行安装器，主菜单选 **1** 更新。选 **2** 并按提示确认即可卸载。更多操作说明见 ZIP 内的 `安装资源/安装与使用.md`。
 
-单人启用局内分析时，无需开启接管即可自动领取战后独立金币和遗物。自动领金币前会核验战后存档，每个档位通常只保留最近一份。核验失败会暂停自动领奖并重试。互斥奖励保留选择，联机由玩家领取。全程接管仍按接管逻辑操作。
+单人启用局内分析时，无需开启接管即可自动领取战后独立金币和遗物。自动领金币前会核验战后存档，每个档位通常只保留最近一份。核验失败会暂停自动领奖并重试。互斥奖励保留选择，联机由玩家领取。F7 全程接管会领取两类独立奖励，等效果结算后再评估抓牌。普通建议模式可分别关闭这两项自动领取。
 
 两个系统均随包提供 CPU 推理环境，模型安装时无损还原并校验。首次启动会解压运行环境，已有缓存会保留。
 
@@ -93,6 +99,8 @@ python distribution/restore-weights.py AIAdvisor-3.0.1-Beta-v0.114.0-Windows-x64
 ```
 
 测试版适配器使用仓库根目录源码，正式版见[对应源码快照](distribution/sources/stable-adapter-3.0.1-v0.111.1.zip)。[Mac 开发交接指南](README-Mac.md)中的旧版构建示例以 v2.8.2 为基线。
+
+正式版快照已包含遗物计数等待和战后领奖顺序调整。两个分支共用随包提供的事件描述表。两个分支都可以用 `distribution/test-relic-counters.ps1 -GameDir <游戏程序集目录> -Adapter <编译出的 DLL>` 核验等待逻辑。
 
 
 ## 许可与来源

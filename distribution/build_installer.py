@@ -143,6 +143,9 @@ def main():
     if not (catalog == embedded == packaged):
         raise ValueError("Installer, game adapter and packaged SpireNet catalogs must match")
     payload = json.loads((args.workshop / "payload.json").read_text(encoding="utf-8-sig"))
+    descriptions = "spirenet/fair-localization-eng.json"
+    if payload.get(descriptions) != sha256((ROOT / descriptions).read_bytes()).hexdigest():
+        raise ValueError("Missing or mismatched SpireNet event descriptions")
     args.output.mkdir(parents=True, exist_ok=True)
     with ThreadPoolExecutor(max_workers=4) as pool:
         jobs = []

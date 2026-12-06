@@ -46,3 +46,36 @@ foreach ($kind in 'Event', 'Shop', 'CardReward') {
     Check $other $null
 }
 'Gold reward priority tests passed'
+
+# A disabled button can still be resolving. The controller consults the set,
+# so the pending reward must keep its place until SuccessfullySelected is true.
+$next = $mod.GetType('AlphaDefectAdvisor.Screens').GetMethod('NextCombatReward', [Reflection.BindingFlags]'Static,NonPublic')
+$relic = [Runtime.CompilerServices.RuntimeHelpers]::GetUninitializedObject([MegaCrit.Sts2.Core.Rewards.RelicReward])
+$card = [Runtime.CompilerServices.RuntimeHelpers]::GetUninitializedObject([MegaCrit.Sts2.Core.Rewards.CardReward])
+$second = [Runtime.CompilerServices.RuntimeHelpers]::GetUninitializedObject($gold.GetType())
+$items = [MegaCrit.Sts2.Core.Rewards.Reward[]]@($card,$relic,$gold,$second)
+function ExpectNext($expected, [bool]$takeGold=$true, [bool]$takeRelics=$true) {
+    $argsForCall = [object[]]::new(3)
+    $argsForCall[0]=$items
+    $argsForCall[1]=$takeGold
+    $argsForCall[2]=$takeRelics
+    if (![object]::ReferenceEquals($expected,$next.Invoke($null,$argsForCall))) {
+        throw 'Wrong automatic reward or cards released too early'
+    }
+}
+$completed = [MegaCrit.Sts2.Core.Rewards.Reward].GetProperty('SuccessfullySelected')
+ExpectNext $gold
+ExpectNext $gold
+ExpectNext $relic $false $true
+ExpectNext $null $false $false
+$completed.SetValue($gold,$true)
+ExpectNext $second
+$completed.SetValue($second,$true)
+ExpectNext $relic
+ExpectNext $null $true $false
+$relic.ParentRewardSet = [Runtime.CompilerServices.RuntimeHelpers]::GetUninitializedObject($relic.GetType().GetProperty('ParentRewardSet').PropertyType)
+ExpectNext $null
+$relic.ParentRewardSet = $null
+$completed.SetValue($relic,$true)
+ExpectNext $null
+'PASS gold before relics, multiple payouts, completion, opt-outs and linked choices'
