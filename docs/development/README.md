@@ -22,7 +22,7 @@
 dotnet build AlphaDefectAdvisor.csproj -c Release -p:GameDir="/path/to/game/assemblies" -p:BaseLibPath="/path/to/BaseLib.dll"
 ```
 
-主项目对应 v0.114.0。构建 v0.111.1 时，将[正式版源码快照](../../distribution/sources/stable-adapter-3.0.1-v0.111.1.zip)解压到独立目录，在其中编译并使用正式版的游戏程序集。两个分支共用事件描述数据。编译只生成适配器，完整运行还需要模型、运行环境及其他随包资源。
+主项目对应 v0.114.0。构建 v0.111.1 时，将[正式版源码快照](../../distribution/sources/stable-adapter-3.0.1-v0.111.1.zip)解压到独立目录，在其中使用正式版的游戏程序集编译，并在上述命令中加上 `-p:DefineConstants=STS2_STABLE`。两个分支共用事件描述数据。编译只生成适配器，完整运行还需要模型、运行环境及其他随包资源。
 
 ## 还原 3.0.1 权重
 

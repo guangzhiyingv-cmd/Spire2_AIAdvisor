@@ -64,18 +64,38 @@ function ExpectNext($expected, [bool]$takeGold=$true, [bool]$takeRelics=$true) {
     }
 }
 $completed = [MegaCrit.Sts2.Core.Rewards.Reward].GetProperty('SuccessfullySelected')
-ExpectNext $gold
-ExpectNext $gold
+$otherRelic = [Runtime.CompilerServices.RuntimeHelpers]::GetUninitializedObject($relic.GetType())
+$items = [MegaCrit.Sts2.Core.Rewards.Reward[]]@($gold,$card,$relic,$second,$otherRelic)
+ExpectNext $relic
+ExpectNext $relic # still resolving
+ExpectNext $gold $true $false
 ExpectNext $relic $false $true
 ExpectNext $null $false $false
+$completed.SetValue($relic,$true)
+ExpectNext $otherRelic
+$otherRelic.ParentRewardSet = [Runtime.CompilerServices.RuntimeHelpers]::GetUninitializedObject($relic.GetType().GetProperty('ParentRewardSet').PropertyType)
+ExpectNext $gold
+$otherRelic.ParentRewardSet = $null
+ExpectNext $otherRelic
+$completed.SetValue($otherRelic,$true)
+ExpectNext $gold
+ExpectNext $gold # still resolving
+ExpectNext $null $false $true
 $completed.SetValue($gold,$true)
 ExpectNext $second
 $completed.SetValue($second,$true)
+ExpectNext $null
+'PASS relics before gold, multiple payouts, completion, opt-outs and linked choices'
+
+# Use the game's actual modifier without launching a scene or playing audio.
+$player = [Runtime.CompilerServices.RuntimeHelpers]::GetUninitializedObject([MegaCrit.Sts2.Core.Entities.Players.Player])
+$hat = [Runtime.CompilerServices.RuntimeHelpers]::GetUninitializedObject([MegaCrit.Sts2.Core.Models.Relics.BowlerHat])
+[MegaCrit.Sts2.Core.Models.AbstractModel].GetProperty('IsMutable').SetValue($hat,$true)
+$hat.Owner = $player
+$items = [MegaCrit.Sts2.Core.Rewards.Reward[]]@($gold,$relic)
+foreach ($item in $items) { $completed.SetValue($item,$false) }
 ExpectNext $relic
-ExpectNext $null $true $false
-$relic.ParentRewardSet = [Runtime.CompilerServices.RuntimeHelpers]::GetUninitializedObject($relic.GetType().GetProperty('ParentRewardSet').PropertyType)
-ExpectNext $null
-$relic.ParentRewardSet = $null
 $completed.SetValue($relic,$true)
-ExpectNext $null
-'PASS gold before relics, multiple payouts, completion, opt-outs and linked choices'
+ExpectNext $gold
+if ($hat.ModifyGoldGained($player,40) -ne 50) { throw 'Unexpected Bowler Hat payout' }
+'PASS Bowler Hat modifier on 40 gold'

@@ -72,7 +72,7 @@ internal sealed class Controller
     readonly RunSession view = new();
     readonly RunPilot full = new();
     readonly SaveMonitor saves = new();
-    readonly RewardCheckpoint beforeGold = new();
+    readonly RewardCheckpoint beforeRewards = new();
     readonly CombatPilot pilot = new();
     readonly MapRecommendation mapRecommendation = new();
     MapPoint? lastRoute;
@@ -281,31 +281,39 @@ internal sealed class Controller
                 displayedModel = source;
                 displayedWin = null;
             }
-            // Free gold takes priority even while the model is unavailable. Reuse the
-            // normal reward choices so disabled and already claimed buttons stay excluded.
             bool allowAutomatic = live && !unsafeSave && !window.GetTree().Paused && !NDevConsole.IsConsoleVisible && !full.HasModal &&
                 (!controlling || canAct);
             bool onRewards = ActiveScreenContext.Instance.GetCurrentScreen() is NRewardsScreen;
             Decision? decision = null;
             if (onRewards) {
-                decision = Screens.ReadForModel(me, view, options?.Family == "spirenet", full.Active);
-                // Even while F7 is cooling down, never score the pre-claim deck.
-                // SuccessfullySelected is set after the game's reward hooks finish.
+                // Claim independent rewards before capturing the model input. The game
+                // sets SuccessfullySelected only after the reward and its hooks finish.
                 if (live && RunSession.TrySoloPlayer(state) == me &&
-                    RewardsFlow.ActiveSet is { Room: CombatRoom room } set && set.Player == me &&
-                    Screens.NextCombatReward(set.Rewards, full.Active || AdvisorSettings.AutoCombatGold,
-                        full.Active || AdvisorSettings.AutoCombatRelics) is { } priority) {
-                    pendingKey = lastKey = null;
-                    refreshOnResult = false;
-                    next = now + 50;
-                    if (!allowAutomatic) return;
-                    if (priority is GoldReward && beforeGold.WaitFor(state,room) is string pendingSave) {
-                        Wait(pendingSave);
-                        return;
+                    RewardsFlow.ActiveSet is { Room: CombatRoom room } set && set.Player == me) {
+                    var priority = Screens.NextCombatReward(set.Rewards, full.Active || AdvisorSettings.AutoCombatGold,
+                        full.Active || AdvisorSettings.AutoCombatRelics);
+                    if (priority != null || full.Active) {
+                        if (!allowAutomatic) {
+                            pendingKey = lastKey = null;
+                            next = now + 50;
+                            return;
+                        }
+                        if (beforeRewards.WaitFor(state,room) is string pendingSave) {
+                            pendingKey = lastKey = null;
+                            next = now + 50;
+                            Wait(pendingSave);
+                            return;
+                        }
+                        if (priority != null) {
+                            pendingKey = lastKey = null;
+                            refreshOnResult = false;
+                            next = now + 50;
+                            panel.Show(Title(DecisionKind.Rewards), Screens.ClaimCombatReward(set, priority));
+                            return;
+                        }
                     }
-                    panel.Show(Title(DecisionKind.Rewards), Screens.ClaimCombatReward(set, priority));
-                    return;
                 }
+                decision = Screens.ReadForModel(me, view, options?.Family == "spirenet", full.Active);
                 if (decision != null && GoldIndex(decision) is int gold) {
                     mapRecommendation.Clear();
                     string floor = Ui.Chinese ? $"第{state.TotalFloor}层" : $"Floor {state.TotalFloor}";

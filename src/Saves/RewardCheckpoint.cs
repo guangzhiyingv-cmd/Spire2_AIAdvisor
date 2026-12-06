@@ -20,7 +20,7 @@ internal sealed class RewardCheckpoint
     {
         if (!RunManager.Instance.ShouldSave) return null;
         if (!ReferenceEquals(room,combat)) { room=combat; write=null; retryAt=0; }
-        string waiting=Ui.T("正在固定领金币前的战后存档…","Saving the pre-gold checkpoint…");
+        string waiting=Ui.T("正在核验并固定战后存档…","Verifying the combat reward checkpoint…");
         if (SaveManager.Instance.CurrentRunSaveTask is {IsCompleted:false}) return waiting;
         if (write==null) {
             if (System.Environment.TickCount64<retryAt)
@@ -46,7 +46,7 @@ internal sealed class RewardCheckpoint
         string slot=CheckpointFiles.SlotKey(path)[..16];
         // Serialize rotation and cross-cache cleanup, including a second game process.
         using var gate=new System.Threading.Mutex(false,"AlphaDefectAdvisor.PreGold."+slot);
-        try { if(!gate.WaitOne(TimeSpan.FromSeconds(5)))throw new IOException("Pre-gold checkpoint busy"); }
+        try { if(!gate.WaitOne(TimeSpan.FromSeconds(5)))throw new IOException("Reward checkpoint busy"); }
         catch(AbandonedMutexException) { }
         try { return PinLocked(path,roots,slot,start,act,route,encounter); }
         finally { gate.ReleaseMutex(); }
@@ -89,7 +89,7 @@ internal sealed class RewardCheckpoint
                 return file;
             } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { last=ex; }
         }
-        throw new IOException("Cannot persist pre-gold checkpoint",last);
+        throw new IOException("Cannot persist reward checkpoint",last);
     }
 
     static void TryRemove(string path)
@@ -109,11 +109,11 @@ internal sealed class RewardCheckpoint
         TryRemove(temp); // Interrupted staging, never the last verified copy.
         try {
             CheckpointFiles.WriteNew(temp,bytes);
-            if(!Matches(temp))throw new IOException("Pre-gold staging mismatch");
+            if(!Matches(temp))throw new IOException("Reward staging mismatch");
             if(replace)File.Replace(temp,file,previous);
             else File.Move(temp,file);
             try {
-                if(!Matches(file))throw new IOException("Pre-gold checkpoint readback mismatch");
+                if(!Matches(file))throw new IOException("Reward checkpoint readback mismatch");
             } catch {
                 if(replace)File.Move(previous,file,true);
                 throw;

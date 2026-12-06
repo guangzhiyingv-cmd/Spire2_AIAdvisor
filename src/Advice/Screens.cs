@@ -267,13 +267,14 @@ internal static class Screens
     // disabled button can still be resolving gold or an on-obtain relic effect.
     internal static Reward? NextCombatReward(IEnumerable<Reward> rewards, bool gold, bool relics)
     {
-        Reward? relic = null;
+        Reward? firstGold = null;
         foreach (var reward in rewards) {
             if (reward.SuccessfullySelected || reward.ParentRewardSet != null) continue;
-            if (gold && reward is GoldReward) return reward;
-            if (relics && reward is RelicReward) relic ??= reward;
+            // On-obtain effects such as Bowler Hat can change the payout.
+            if (relics && reward is RelicReward) return reward;
+            if (gold && reward is GoldReward) firstGold ??= reward;
         }
-        return relic;
+        return firstGold;
     }
 
     static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Reward, object> claimed = new();
