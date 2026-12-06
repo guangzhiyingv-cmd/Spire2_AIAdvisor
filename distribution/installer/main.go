@@ -32,6 +32,7 @@ type files map[string]string
 type bundle struct {
 	Version, BaseVersion, Platform, GameVersion string
 	Files                                       map[string]files
+	ReuseWeights                                bool `json:",omitempty"`
 }
 
 var join = filepath.Join
@@ -43,6 +44,9 @@ var backups map[string]string
 var attempts []string
 var currentStep = "读取安装资源"
 var allowModelDownload bool
+
+// Read-only sources. Never include Workshop directories in local migration.
+var workshopSources []string
 
 func note(s string) {
 	attempts = append(attempts, s)
@@ -125,6 +129,7 @@ func inspectLocations(bin, resources string, libs []string) error {
 	if found == 0 {
 		check("通过", "本地 Advisor", "未发现待替换的顶层副本")
 	}
+	workshopSources = nil
 	for _, lib := range libs {
 		root := join(lib, "steamapps", "workshop", "content", "2868840")
 		items, e := os.ReadDir(root)
@@ -136,6 +141,7 @@ func inspectLocations(bin, resources string, libs []string) error {
 			dir := join(root, item.Name())
 			for _, p := range []string{dir, join(dir, advisor)} {
 				if readManifest(p, advisor).ID == advisor {
+					workshopSources = append(workshopSources, p)
 					check("注意", "检测到工坊文件", "使用本地版时请勿重复启用："+p)
 				}
 			}
@@ -150,7 +156,11 @@ func inspectLocations(bin, resources string, libs []string) error {
 func inspectResources(bin, resources string, b bundle, weights []weight, offline bool) {
 	src := join(resources, advisor)
 	dst := join(bin, "mods", advisor, modelDir)
-	check("位置", "随包模型", join(src, modelDir))
+	if b.ReuseWeights {
+		check("更新包", "模型权重", "复用本机文件，逐个角色核对 SHA-256")
+	} else {
+		check("位置", "随包模型", join(src, modelDir))
+	}
 	check("位置", "安装后读取", dst)
 	caches := modelCaches()
 	if !offline {
@@ -178,12 +188,15 @@ func inspectResources(bin, resources string, b bundle, weights []weight, offline
 	}
 	for _, w := range weights {
 		file := join(src, modelDir, w.name)
-		if !regular(file) {
+		if !regular(file) && !b.ReuseWeights {
 			file += ".planes"
 		}
 		status := "待还原校验"
 		if !regular(file) {
 			status = "待恢复"
+			if b.ReuseWeights {
+				status = "待核验本机副本"
+			}
 		}
 		check(status, w.role, filepath.Base(file))
 		if offline {
@@ -553,7 +566,12 @@ func restoreFile(src, dst, id, rel, want string, roots []string, weights []weigh
 	if role != "" {
 		label = role + "权重 " + rel
 	}
-	note(label + " 校验未通过，正在自动修复。")
+	reuse := role != "" && os.IsNotExist(initial)
+	if reuse {
+		note("正在查找并核验本机的" + role + "权重。")
+	} else {
+		note(label + " 校验未通过，正在自动修复。")
+	}
 	failures := []error{initial}
 	if err := os.MkdirAll(filepath.Dir(dst), 0755); err != nil {
 		return errors.Join(initial, err)
@@ -575,7 +593,11 @@ func restoreFile(src, dst, id, rel, want string, roots []string, weights []weigh
 			failures = append(failures, fmt.Errorf("%s：%w", source, err))
 			return false
 		}
-		check("已修复", label, source+"，SHA-256 校验通过")
+		status := "已修复"
+		if reuse {
+			status = "通过"
+		}
+		check(status, label, source+"，SHA-256 校验通过")
 		return true
 	}
 	if data, ok := backups[id+"/"+rel]; ok && try("内置备份", func() error { return os.WriteFile(dst, []byte(data), 0644) }) {
@@ -594,6 +616,9 @@ func restoreFile(src, dst, id, rel, want string, roots []string, weights []weigh
 	if role != "" {
 		for _, cache := range modelCaches() {
 			candidates = append(candidates, join(cache, "models", "SpireNet", filepath.Base(rel)))
+		}
+		for _, root := range workshopSources {
+			candidates = append(candidates, join(root, rel))
 		}
 	}
 	for _, candidate := range distinct(candidates) {
@@ -1356,6 +1381,9 @@ func run() error {
 	}
 	check("通过", "安装器平台", runtime.GOOS+" / "+runtime.GOARCH)
 	check("目标", "Advisor "+b.Version, "游戏 v"+b.GameVersion)
+	if b.ReuseWeights {
+		note("这是不含模型权重的更新包。请保留旧版，直接选择安装或更新。首次安装建议使用完整包。")
+	}
 	if len(os.Args) == 2 && os.Args[1] == "--verify-package" {
 		// Exercise the packaged executable in a disposable game directory.
 		// No Steam discovery, system install, authorization prompt or download.
@@ -1373,6 +1401,15 @@ func run() error {
 		inspectResources(tmp, resources, b, weights, true)
 		if e = updateMod(tmp, resources, base, b.Files[base], true, nil); e != nil {
 			return e
+		}
+		if b.ReuseWeights {
+			// Only this disposable offline check omits external weights.
+			// Real installations always stage and verify the full catalog.
+			for _, w := range weights {
+				delete(b.Files[advisor], modelDir+w.name)
+			}
+			weights = nil
+			note("离线检查更新包内文件。角色权重将在实际安装时逐个核验。")
 		}
 		return updateMod(tmp, resources, advisor, b.Files[advisor], true, weights)
 	}
@@ -1415,8 +1452,8 @@ func run() error {
 			return fmt.Errorf("无法定位当前玩家的模型缓存：%w", err)
 		}
 		cache := join(config, "SlayTheSpire2", "SpireCoach")
-		fmt.Printf("安装需要读取随包模型、写入游戏模组目录 %s，并读写当前玩家的模型缓存 %s。\n", join(bin, "mods"), cache)
-		fmt.Println("模型损坏时先尝试本地恢复。没有合格副本时，从 SpireNet 官方 GitHub 补下缺失角色的权重并校验。不会上传存档或报错。")
+		fmt.Printf("安装需要读取安装资源和本机已有模型、写入游戏模组目录 %s，并读写当前玩家的模型缓存 %s。\n", join(bin, "mods"), cache)
+		fmt.Println("仅当本机没有校验通过的副本时，才从 SpireNet 官方 GitHub 补下对应角色的权重。不会上传存档或报错。")
 		if ask("允许上述操作，并在 Windows 上从微软检查和按需更新 VC++ x64？输入 1 允许，回车取消：") != "1" {
 			return nil
 		}

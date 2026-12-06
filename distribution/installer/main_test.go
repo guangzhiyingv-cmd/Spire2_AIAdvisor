@@ -352,6 +352,52 @@ func TestRecoverTrustedIndexAndManifest(t *testing.T) {
 	}
 }
 
+func TestUpdateDownloadsOnlyBadWeight(t *testing.T) {
+	oldFetch, oldAllowed := fetchWeight, allowModelDownload
+	defer func() { fetchWeight, allowModelDownload = oldFetch, oldAllowed }()
+	game, resources := t.TempDir(), t.TempDir()
+	root := join(game, "mods", advisor)
+	manifest := advisor + ".json"
+	old := `{"id":"AlphaDefectAdvisor","version":"3.0.0"}`
+	put(t, join(root, manifest), old)
+	owned := files{}
+	catalog := ""
+	var weights []weight
+	for _, name := range []string{"IRONCLAD-test.pt", "SILENT-test.pt"} {
+		hash := fmt.Sprintf("%x", sha256.Sum256([]byte(name)))
+		owned[modelDir+name] = hash
+		weights = append(weights, weight{name, name, hash})
+		catalog += hash + "  " + name + "\n"
+		put(t, join(root, modelDir, name), name)
+	}
+	put(t, join(root, modelDir, "SILENT-test.pt"), "damaged")
+	for rel, data := range map[string]string{manifest: `{"id":"AlphaDefectAdvisor","version":"3.0.1"}`, modelDir+"SHA256SUMS": catalog} {
+		put(t, join(resources, advisor, rel), data)
+		owned[rel] = fmt.Sprintf("%x", sha256.Sum256([]byte(data)))
+	}
+	allowModelDownload = true
+	calls := 0
+	fetchWeight = func(name, dst string) error {
+		if name != "SILENT-test.pt" {
+			t.Fatal("unexpected download", name)
+		}
+		calls++
+		if calls == 1 {
+			return errors.New("offline")
+		}
+		return os.WriteFile(dst, []byte(name), 0600)
+	}
+	if updateMod(game, resources, advisor, owned, true, weights) == nil || calls != 1 {
+		t.Fatal("expected failed download")
+	}
+	if data, err := os.ReadFile(join(root, manifest)); err != nil || string(data) != old {
+		t.Fatal("failed update changed the old installation")
+	}
+	if err := updateMod(game, resources, advisor, owned, true, weights); err != nil || calls != 2 {
+		t.Fatal("selective recovery failed", err, calls)
+	}
+}
+
 func TestRecoverModelSources(t *testing.T) {
 	oldFetch, oldAllowed := fetchWeight, allowModelDownload
 	defer func() { fetchWeight, allowModelDownload = oldFetch, oldAllowed }()
@@ -392,6 +438,18 @@ func TestRecoverModelSources(t *testing.T) {
 		}
 		put(t, cacheFile, "damaged")
 	}
+	oldSources := workshopSources
+	defer func() { workshopSources = oldSources }()
+	workshopSources = []string{join(dir, "workshop")}
+	shared := join(workshopSources[0], rel)
+	put(t, shared, good)
+	if err := repair(); err != nil || downloads != 0 {
+		t.Fatal("workshop copy not reused", err)
+	}
+	if got, err := fileHash(shared); err != nil || got != hash {
+		t.Fatal("workshop copy changed", err)
+	}
+	put(t, shared, "damaged")
 	if err := repair(); err != nil || downloads != 1 {
 		t.Fatal("verified download", err)
 	}
@@ -434,10 +492,18 @@ func TestPreviousPackageUpgrade(t *testing.T) {
 			// A republished build can keep its version. In that case require a
 			// different adapter so reinstalling the old files cannot pass.
 			adapter := advisor + "-" + strings.TrimPrefix(b.GameVersion, "v") + ".bin"
-			if previous.Version == b.Version && previous.Files[advisor][adapter] == b.Files[advisor][adapter] {
+			if !b.ReuseWeights && previous.Version == b.Version && previous.Files[advisor][adapter] == b.Files[advisor][adapter] {
 				t.Fatal("expected a different adapter for a same-version upgrade")
 			}
 			put(t, settings, `{"keep":true}`)
+			if b.ReuseWeights {
+				// Even a reinstall of the same version must replace the adapter
+				// and recover all weights from a renamed local installation.
+				put(t, join(dir, adapter), "outdated")
+				if err := os.Rename(dir, join(game, "mods", "renamed-advisor")); err != nil {
+					t.Fatal(err)
+				}
+			}
 		}
 		weights, err := requiredWeights(b.GameVersion, b.Files[advisor])
 		if err != nil {
@@ -467,6 +533,9 @@ func TestPackagedInstall(t *testing.T) {
 	var index bundle
 	if err := readJSON(join(dir, "清单.json"), &index); err != nil {
 		t.Fatal(err)
+	}
+	if index.ReuseWeights {
+		t.Skip("weightless package installation is covered by TestPreviousPackageUpgrade")
 	}
 	game := t.TempDir()
 	// Exercise the upgrade path from the previously bundled dependency.

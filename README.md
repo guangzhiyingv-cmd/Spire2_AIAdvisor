@@ -6,10 +6,16 @@
 
 ## 下载与安装
 
-| 游戏版本 | Windows x64 | Mac（Apple 芯片） |
-| --- | --- | --- |
-| 正式版 v0.111.1 | [下载 472.6 MB](https://github.com/zyf072/Spire2_AIAdvisor/releases/download/v3.0.1/AIAdvisor-3.0.1-Stable-v0.111.1-Windows-x64.zip) | [下载 496.7 MB](https://github.com/zyf072/Spire2_AIAdvisor/releases/download/v3.0.1/AIAdvisor-3.0.1-Stable-v0.111.1-macOS-Apple-Silicon.zip) |
-| 测试版 v0.114.0 | [下载 542.4 MB](https://github.com/zyf072/Spire2_AIAdvisor/releases/download/v3.0.1/AIAdvisor-3.0.1-Beta-v0.114.0-Windows-x64.zip) | [下载 566.5 MB](https://github.com/zyf072/Spire2_AIAdvisor/releases/download/v3.0.1/AIAdvisor-3.0.1-Beta-v0.114.0-macOS-Apple-Silicon.zip) |
+**首次安装选完整包，已安装 3.0.0 或 3.0.1 选更新包。** 按游戏版本和系统下载其中一个即可。
+
+更新包不含模型权重。请保留旧版，退出游戏后运行「安装或卸载」，选择「安装或更新」。安装器会校验并复用已有权重，仅在缺少合格副本时补下对应角色的文件。
+
+| 游戏版本 | 系统 | 首次安装 | 已有模型 |
+| --- | --- | --- | --- |
+| 正式版 v0.111.1 | Windows x64 | [完整包 472.6 MB](https://github.com/zyf072/Spire2_AIAdvisor/releases/download/v3.0.1/AIAdvisor-3.0.1-Stable-v0.111.1-Windows-x64.zip) | [更新包 98.4 MB](https://github.com/zyf072/Spire2_AIAdvisor/releases/download/v3.0.1/AIAdvisor-3.0.1-Stable-v0.111.1-Windows-x64-Update.zip) |
+| 正式版 v0.111.1 | Mac（Apple 芯片） | [完整包 496.7 MB](https://github.com/zyf072/Spire2_AIAdvisor/releases/download/v3.0.1/AIAdvisor-3.0.1-Stable-v0.111.1-macOS-Apple-Silicon.zip) | [更新包 122.5 MB](https://github.com/zyf072/Spire2_AIAdvisor/releases/download/v3.0.1/AIAdvisor-3.0.1-Stable-v0.111.1-macOS-Apple-Silicon-Update.zip) |
+| 测试版 v0.114.0 | Windows x64 | [完整包 542.4 MB](https://github.com/zyf072/Spire2_AIAdvisor/releases/download/v3.0.1/AIAdvisor-3.0.1-Beta-v0.114.0-Windows-x64.zip) | [更新包 98.4 MB](https://github.com/zyf072/Spire2_AIAdvisor/releases/download/v3.0.1/AIAdvisor-3.0.1-Beta-v0.114.0-Windows-x64-Update.zip) |
+| 测试版 v0.114.0 | Mac（Apple 芯片） | [完整包 566.5 MB](https://github.com/zyf072/Spire2_AIAdvisor/releases/download/v3.0.1/AIAdvisor-3.0.1-Beta-v0.114.0-macOS-Apple-Silicon.zip) | [更新包 122.5 MB](https://github.com/zyf072/Spire2_AIAdvisor/releases/download/v3.0.1/AIAdvisor-3.0.1-Beta-v0.114.0-macOS-Apple-Silicon-Update.zip) |
 
 ## 重要通知
 

@@ -26,7 +26,7 @@ dotnet build AlphaDefectAdvisor.csproj -c Release -p:GameDir="/path/to/game/asse
 
 ## 还原 3.0.1 权重
 
-使用 Python 3.11 或更高版本。任一测试版安装包均包含六角色权重。脚本逐个核对 SHA-256，遇到同名但内容不同的文件会停止。
+使用 Python 3.11 或更高版本。任一测试版完整包均包含六角色权重。脚本逐个核对 SHA-256，遇到同名但内容不同的文件会停止。
 
 ```sh
 gh release download v3.0.1 --repo zyf072/Spire2_AIAdvisor --pattern AIAdvisor-3.0.1-Beta-v0.114.0-Windows-x64.zip
@@ -41,6 +41,8 @@ python distribution/restore-weights.py AIAdvisor-3.0.1-Beta-v0.114.0-Windows-x64
 
 ## 维护下载表
 
-新版本的说明放在 `docs/<版本号>/README.md`，同目录保存四包的 `SHA256SUMS`。在主页末尾的版本表首行加入版本号、说明链接和一句摘要，并在[文档目录](../README.md)补上入口。
+新版本的说明放在 `docs/<版本号>/README.md`，同目录保存八个包的 `SHA256SUMS`。在主页末尾的版本表首行加入版本号、说明链接和一句摘要，并在[文档目录](../README.md)补上入口。
 
-GitHub 最新发布可用后，在仓库根目录执行 `python distribution/update-downloads.py --write`。脚本核对版本、分支、系统和四个附件的 SHA-256，只更新下载表。省略 `--write` 可以只检查。
+`distribution/build_installer.py` 默认构建完整包和更新包。只构建其中一类时使用 `--kind full` 或 `--kind update`。更新包文件名以 `-Update.zip` 结尾，安装目标清单与完整包一致。
+
+GitHub 最新发布可用后，在仓库根目录执行 `python distribution/update-downloads.py --write`。脚本核对版本、分支、系统和八个附件的 SHA-256，更新主页和本地发布声明中的下载表。发布页正文需同步提交。省略 `--write` 可以只检查。

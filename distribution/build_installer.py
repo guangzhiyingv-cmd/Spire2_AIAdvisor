@@ -1,4 +1,4 @@
-"""Build four self-contained installers from a verified dual-branch Workshop payload."""
+"""Build full and weightless installers from a verified dual-branch payload."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
@@ -44,7 +44,7 @@ def include(name, windows, game):
     return game != "0.111.1" or not name.startswith(("spirenet/models/FOOL-", "spirenet/probes/FOOL/"))
 
 
-def build(args, platform, arch, label, branch, game, payload):
+def build(args, platform, arch, label, branch, game, payload, update):
     windows = platform == "windows"
     manifest = json.loads((ROOT / (ADVISOR + ".json")).read_bytes())
     manifest["min_game_version"] = game
@@ -53,9 +53,12 @@ def build(args, platform, arch, label, branch, game, payload):
     if base_version.lstrip("v") != required:
         raise ValueError(f"Expected BaseLib {required}, got {base_version}")
     version = manifest["version"]
-    target = args.output / f"AIAdvisor-{version}-{branch}-v{game}-{label}.zip"
+    suffix = "-Update" if update else ""
+    target = args.output / f"AIAdvisor-{version}-{branch}-v{game}-{label}{suffix}.zip"
     files = {ADVISOR: {}, BASELIB: {}}
     index = dict(Version=version, GameVersion=game, BaseVersion=base_version, Platform=platform, Files=files)
+    if update:
+        index["ReuseWeights"] = True
     backups = {}
     temp = target.with_suffix(".partial")
     with zipfile.ZipFile(temp, "w") as out:
@@ -69,6 +72,9 @@ def build(args, platform, arch, label, branch, game, payload):
             if name in {ADVISOR + ".json", BASELIB + ".json", "BaseLibCompatibilityHelper.json"}:
                 out.writestr(entry(path + ".install"), data)
             elif name.endswith(".pt"):
+                if update:
+                    # Keep the exact installed hashes in both manifests.
+                    return
                 with out.open(entry(path + ".planes"), "w") as dst:
                     for chunk in encode_weights(data):
                         dst.write(chunk)
@@ -107,6 +113,9 @@ def build(args, platform, arch, label, branch, game, payload):
         out.writestr(entry(RESOURCE + "清单.json"), json.dumps(index, ensure_ascii=False, indent=2))
         guide = (SOURCE / "安装与使用.md").read_text(encoding="utf8")
         title = "正式版" if branch == "Stable" else "测试版"
+        if update:
+            guide = ("**更新包不含模型权重。请保留旧安装，直接选择「安装或更新」。** "
+                     "安装器会校验并复用已有权重，只补下缺失或损坏的角色文件。首次安装建议下载完整包。\n\n" + guide)
         out.writestr(entry(RESOURCE + "安装与使用.md"), f"**本包适用于{title} v{game}，{label}。**\n\n" + guide)
         # Each executable carries its own branch/platform index. A damaged
         # external index must never supply the hashes used for recovery.
@@ -134,6 +143,7 @@ def build(args, platform, arch, label, branch, game, payload):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--kind", choices=("full", "update", "both"), default="both")
     for option in ("go", "workshop", "baselib", "licenses", "output"):
         parser.add_argument("--" + option, required=True, type=lambda value: Path(value).resolve())
     args = parser.parse_args()
@@ -151,7 +161,9 @@ def main():
         jobs = []
         for platform, arch, label in PLATFORMS:
             for branch, game in BRANCHES:
-                jobs.append(pool.submit(build, args, platform, arch, label, branch, game, payload))
+                for kind in ("full", "update"):
+                    if args.kind in ("both", kind):
+                        jobs.append(pool.submit(build, args, platform, arch, label, branch, game, payload, kind == "update"))
         for job in jobs:
             job.result()
 
