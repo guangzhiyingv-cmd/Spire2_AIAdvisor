@@ -12,7 +12,7 @@
 2. 安装并启用 [Co-op Bots 0.41.1](https://github.com/imbalilang/STS2-Co-op_Bots/releases/tag/v0.41.1) 和 [RitsuLib 0.6.16](https://steamcommunity.com/sharedfiles/filedetails/?id=3747602295)。跟朋友联机时请让所有真人使用相同的游戏版本和模组组合。
 3. 打开「多人游戏 → 主持 → 标准」，在角色选择界面的 Co-op Bots 面板选角色并添加 AI。跟朋友玩时，先让朋友进房，再用 AI 补空位。独自玩时添加至少一名 AI，自己选择角色并点准备即可开局。
 
-Windows 玩家也可以从游戏目录运行 `SlayTheSpire2.exe --force-steam off --fastmp host_standard`，用游戏自带的本地多人主持入口开局。这个入口使用独立的本地档案。带 AI 的多人对局使用游戏的多人存档和读档入口。
+Windows 玩家也可以从游戏目录运行 `SlayTheSpire2.exe --force-steam off --fastmp host_standard`，用游戏自带的本地多人主持入口开局。使用此入口时，把本功能所需的模组和依赖安装在游戏的 `mods` 目录，游戏会使用独立的本地档案。带 AI 的多人对局使用游戏的多人存档和读档入口。
 
 Co-op Bots 负责大厅、奖励、选牌、地图投票和完整战斗流程。房主的 SpireNet 会在战斗中为支持的基础牌和部分起始牌选择出牌时机与目标。模型尚未就绪、来不及完成推理或首选动作需要额外同步流程时，由 Co-op Bots 继续行动。这项设置与真人的「启用 AI 分析」独立。原版单人模式仍可使用 F7 和 F8。
 
