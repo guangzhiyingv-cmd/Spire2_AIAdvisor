@@ -9,12 +9,18 @@
 本功能面向游戏 **v0.114.0** 的标准多人模式。房主可以给每个空席添加或移除 AI，房间总计最多四席。每位真人始终手动操作自己的席位。
 
 1. 先按下文安装 **v0.114.0** 的 AI 决策学习完整包或更新包。退出游戏后，从本 Fork 的更新包替换安装目录中的 `AlphaDefectAdvisor-0.114.0.bin`、`AlphaDefectAdvisor.pck` 和 `AlphaDefectAdvisor.json`。
-2. 安装并启用 [Co-op Bots 0.41.1](https://github.com/imbalilang/STS2-Co-op_Bots/releases/tag/v0.41.1) 和 [RitsuLib 0.6.16](https://steamcommunity.com/sharedfiles/filedetails/?id=3747602295)。跟朋友联机时，每位真人都要安装 Fork 的同一版本 **3.0.2-coop.1**。游戏会核对多人模组版本；AI 推理在房主机器上运行。
+2. 安装并启用 [Co-op Bots 0.41.1](https://github.com/imbalilang/STS2-Co-op_Bots/releases/tag/v0.41.1) 和 [RitsuLib 0.6.16](https://steamcommunity.com/sharedfiles/filedetails/?id=3747602295)。跟朋友联机时，每位真人都要安装 Fork 的同一版本 **3.0.3-coop.1**。游戏会核对多人模组版本。AI 推理在房主机器上运行。
 3. 打开「多人游戏 → 主持 → 标准」，在角色选择界面的 Co-op Bots 面板选角色并添加 AI。跟朋友玩时，先让朋友进房，再用 AI 补空位。独自玩时添加至少一名 AI，自己选择角色并点准备即可开局。
 
 Windows 玩家也可以从游戏目录运行 `SlayTheSpire2.exe --force-steam off --fastmp host_standard`，用游戏自带的本地多人主持入口开局。使用此入口时，把本功能所需的模组和依赖安装在游戏的 `mods` 目录，游戏会使用独立的本地档案。带 AI 的多人对局使用游戏的多人存档和读档入口。
 
-房主的 SpireNet 为 AI 队友选择支持的战斗卡牌、目标和常见药水，也可以丢弃药水。普通卡牌奖励由房主为 AI 推理并同步选牌、跳过或可用的替代选项。模型未就绪、超时或需要处理复杂战斗选牌时，由 Co-op Bots 继续行动。结束回合、路线投票、营火、事件和商店也由 Co-op Bots 处理。「AI 队友使用 SpireNet」与真人的「启用 AI 分析」是独立设置。原版单人模式仍可使用 F7 和 F8。
+「AI 队友使用 SpireNet」默认开启。AI 的以下选择优先由 SpireNet 决定，模型未就绪、超时、无法编码当前选项或局面变化时，交回 Co-op Bots。
+
+- 战斗中的原版卡牌、目标、药水、结束回合，以及弃牌、消耗和从候选中选牌等常规选牌窗口。
+- 战后抓牌、跳过和奖励提供的替代选项。商店里可比较购买、删牌、弃药和离开。
+- 事件选项、营火行动及「愈合」目标、宝箱遗物和地图路线。地图和共用事件会先等真人投票，再由 AI 投自己的票。
+
+特殊小玩法、原生流程接管的专用选牌和其他无法编码的内容由 Co-op Bots 处理。每个真人仍可独立开关「启用 AI 分析」。原版单人模式仍可使用 F7 和 F8。
 
 ## 下载与安装
 

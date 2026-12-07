@@ -9,8 +9,6 @@ using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Entities.Potions;
 using MegaCrit.Sts2.Core.GameActions;
 using MegaCrit.Sts2.Core.Models;
-using MegaCrit.Sts2.Core.Models.Cards;
-using MegaCrit.Sts2.Core.Models.Potions;
 using MegaCrit.Sts2.Core.Multiplayer.Game;
 using MegaCrit.Sts2.Core.Runs;
 using SpireHost.Driver;
@@ -22,7 +20,7 @@ namespace AlphaDefectAdvisor;
 internal sealed partial class CoopBotIntegration(string runtime)
 {
     private const string SupportedVersion = "0.41.1";
-    private const ulong DecisionBudgetMs = 350;
+    private const ulong DecisionBudgetMs = 650;
     private static CoopBotIntegration? bridge;
     private readonly RunSession view = new();
     private readonly Dictionary<string, SeatWorker> workers = new(StringComparer.Ordinal);
@@ -76,8 +74,10 @@ internal sealed partial class CoopBotIntegration(string runtime)
             harmony.Patch(AccessTools.Method(typeof(RunManager), nameof(RunManager.CleanUp)),
                 postfix: new HarmonyMethod(callbacks, nameof(RetireWorkers)));
             integration.InstallRewardChoices(harmony, TypeFor);
+            integration.InstallRunDecisions(harmony, TypeFor);
             AccessTools.Method(autoplay, "Clear").Invoke(null, null);
             bridge = integration;
+            RunManager.Instance.RunStarted += integration.WarmBotWorkers;
             tree.Root.TreeExiting += integration.Reset;
             GD.Print("[AlphaDefectAdvisor] Co-op Bots SpireNet integration ready.");
         } catch {
@@ -150,7 +150,7 @@ internal sealed partial class CoopBotIntegration(string runtime)
             if (before.Kind != after.Kind || !ReferenceEquals(before.A, after.A) || !ReferenceEquals(before.B, after.B) ||
                 !TryCombatAction(after, request.Bot, out action)) return false;
 
-            GD.Print($"[AlphaDefectAdvisor] SpireNet teammate {request.Bot.NetId}: {after.Kind} {((AbstractModel)after.A!).Id.Entry}.");
+            GD.Print($"[AlphaDefectAdvisor] SpireNet teammate {request.Bot.NetId}: {after.Kind} {(after.A as AbstractModel)?.Id.Entry}.");
             return true;
         }
 
@@ -192,6 +192,10 @@ internal sealed partial class CoopBotIntegration(string runtime)
     {
         action = null;
         if (!SupportsCombatAction(choice)) return false;
+        if (choice.Kind == ActionKind.EndTurn) {
+            action = new EndPlayerTurnAction(bot, bot.PlayerCombatState!.TurnNumber);
+            return true;
+        }
         var target = choice.B as Creature;
         if (target != null && (!ReferenceEquals(target.CombatState, bot.Creature.CombatState) || !target.IsAlive ||
             target.IsEnemy && !target.IsHittable)) return false;
@@ -210,21 +214,22 @@ internal sealed partial class CoopBotIntegration(string runtime)
         return action != null;
     }
 
-    // Effects that open a selection still use CoopBots' synchronized choice plans.
+    // Native cards and potions use the game's action queue. CoopBots retains its
+    // native/deterministic choice handlers for any nested selection we cannot score.
     private static bool SupportsCombatAction(Choice choice) => choice.Kind switch {
-        ActionKind.PlayCard => choice.A is StrikeIronclad or StrikeSilent or StrikeRegent or StrikeDefect or StrikeNecrobinder or StrikeFool or
-            DefendIronclad or DefendSilent or DefendRegent or DefendDefect or DefendNecrobinder or DefendFool or
-            Bash or Neutralize or Zap or Dualcast or FallingStar or Venerate or Bodyguard or Unleash or FoolishShot or
-            Afterimage or Anger or Backflip or BallLightning or Barrage or BladeDance or BodySlam or ColdSnap or DaggerSpray or
-            Defragment or DodgeAndRoll or FlameBarrier or Footwork or Glacier or Hemokinesis or Inflame or
-            IronWave or LegSweep or PiercingWail or PoisonedStab or PommelStrike or Rampage or ShrugItOff or Skewer or SuckerPunch or
-            SweepingBeam or Thunderclap or TwinStrike or Uppercut or Whirlwind,
-        ActionKind.UsePotion => choice.A is BlockPotion or BloodPotion or DexterityPotion or EnergyPotion or FirePotion or FlexPotion or
-            FocusPotion or PoisonPotion or PotionOfCapacity or RegenPotion or SpeedPotion or StarPotion or StrengthPotion or
-            VulnerablePotion or WeakPotion,
+        ActionKind.PlayCard => choice.A is CardModel card && card.GetType().Assembly == typeof(CardModel).Assembly,
+        ActionKind.UsePotion => choice.A is PotionModel potion && potion.GetType().Assembly == typeof(PotionModel).Assembly,
         ActionKind.DiscardPotion => choice.A is PotionModel,
+        ActionKind.EndTurn => true,
         _ => false
     };
+
+    private void WarmBotWorkers(RunState run)
+    {
+        if (!AdvisorSettings.EnableTeammateSpireNet || RunManager.Instance.NetService.Type != NetGameType.Host) return;
+        foreach (string character in run.Players.Where(player => isBot(player.NetId)).Select(player => player.Character.Id.Entry).Distinct())
+            ReadyWorker(character);
+    }
 
     private void Reset()
     {
@@ -234,6 +239,8 @@ internal sealed partial class CoopBotIntegration(string runtime)
         attemptedSeats.Clear();
         position = null;
         lastSeat = 0;
+        roomScores.Clear();
+        shopAnswers.Clear();
     }
 }
 #endif

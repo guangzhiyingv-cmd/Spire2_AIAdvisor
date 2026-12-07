@@ -108,7 +108,7 @@ internal static class Screens
         return d;
     }
 
-    static Decision Map(NMapScreen map)
+    internal static Decision Map(NMapScreen map)
     {
         var points = Visible<NMapPoint>(map).Where(n => n.State == MapPointState.Travelable && n.IsEnabled)
             .OrderBy(n => n.Point.coord.col).ToList();
@@ -225,7 +225,7 @@ internal static class Screens
         return d;
     }
 
-    static Decision Shop(Player me, MerchantInventory inventory)
+    internal static Decision Shop(Player me, MerchantInventory inventory)
     {
         var d = new Decision(DecisionKind.Shop);
         foreach (var entry in inventory.AllEntries.Where(e => e.IsStocked && e is not MerchantCardRemovalEntry { Used: true })) {

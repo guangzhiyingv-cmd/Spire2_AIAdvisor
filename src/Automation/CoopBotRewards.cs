@@ -10,6 +10,7 @@ using MegaCrit.Sts2.Core.GameActions.Multiplayer;
 using MegaCrit.Sts2.Core.Modding;
 using MegaCrit.Sts2.Core.Multiplayer;
 using MegaCrit.Sts2.Core.Multiplayer.Messages.Game;
+using MegaCrit.Sts2.Core.Multiplayer.Serialization;
 using MegaCrit.Sts2.Core.Multiplayer.Transport;
 using MegaCrit.Sts2.Core.Rewards;
 using MegaCrit.Sts2.Core.Runs;
@@ -22,7 +23,8 @@ namespace AlphaDefectAdvisor;
 
 internal sealed partial class CoopBotIntegration
 {
-    private const string RewardProtocolMod = "AlphaDefectAdvisor-3.0.2-coop.1";
+    private const string TeammateProtocolMod = "AlphaDefectAdvisor-3.0.3-coop.1";
+    private static bool HasTeamProtocol => ModManager.GetGameplayRelevantModNameList()?.Contains(TeammateProtocolMod) == true;
     private Func<ulong, CardReward?> activeReward = null!;
     private Func<Player, CardReward, Task<PlayerChoiceResult>> legacyReward = null!;
     [ThreadStatic] private static bool nativeRewardWait;
@@ -30,7 +32,7 @@ internal sealed partial class CoopBotIntegration
     private void InstallRewardChoices(Harmony harmony, Func<string, Type> typeFor)
     {
         // The game's normal handshake requires every peer to carry this protocol.
-        if (ModManager.GetGameplayRelevantModNameList()?.Contains(RewardProtocolMod) != true) return;
+        if (!HasTeamProtocol) return;
         var driver = typeFor("BotRewardDriver");
         activeReward = AccessTools.Method(driver, "ActiveReward").CreateDelegate<Func<ulong, CardReward?>>();
         legacyReward = AccessTools.Method(driver, "RewardChoiceAsync").CreateDelegate<Func<Player, CardReward, Task<PlayerChoiceResult>>>();
@@ -73,9 +75,15 @@ internal sealed partial class CoopBotIntegration
 
         // Delegate this invocation to the original wait so the game handles the
         // case where the host's reliably delivered answer arrives first.
+        return WaitForBotChoice(synchronizer, player, choiceId);
+    }
+
+    private static Task<PlayerChoiceResult> WaitForBotChoice(PlayerChoiceSynchronizer synchronizer, Player player, uint choiceId)
+    {
+        bool previous = nativeRewardWait;
         nativeRewardWait = true;
         try { return synchronizer.WaitForRemoteChoice(player, choiceId); }
-        finally { nativeRewardWait = false; }
+        finally { nativeRewardWait = previous; }
     }
 
     private async Task<PlayerChoiceResult> AnswerReward(NetHostGameService host, RunState run, CardReward reward, uint choiceId)
@@ -91,10 +99,17 @@ internal sealed partial class CoopBotIntegration
         }
         if (!host.IsConnected || !ReferenceEquals(run, RunManager.Instance.DebugOnlyGetState())) return result;
 
-        var message = new PlayerChoiceMessage { choiceId = choiceId, result = result.ToNetData() };
-        foreach (var peer in host.ConnectedPeers.Where(peer => peer.readyForBroadcasting).ToArray())
-            host.SendMessageToClientInternal(message, peer.peerId, message.Mode.ToChannelId(), player.NetId);
+        BroadcastBotChoice(host, player, choiceId, result);
         return result;
+    }
+
+    private static void BroadcastBotChoice(NetHostGameService host, Player bot, uint choiceId, PlayerChoiceResult result) =>
+        BroadcastAsBot(host, bot, new PlayerChoiceMessage { choiceId = choiceId, result = result.ToNetData() });
+
+    private static void BroadcastAsBot<T>(NetHostGameService host, Player bot, T message) where T : INetMessage
+    {
+        foreach (var peer in host.ConnectedPeers.Where(peer => peer.readyForBroadcasting).ToArray())
+            host.SendMessageToClientInternal(message, peer.peerId, message.Mode.ToChannelId(), bot.NetId);
     }
 
     private async Task<PlayerChoiceResult?> ScoreReward(RunState run, CardReward reward)
@@ -102,8 +117,7 @@ internal sealed partial class CoopBotIntegration
         if (!AdvisorSettings.EnableTeammateSpireNet) return null;
         var player = reward.Player;
         try {
-            var worker = ReadyWorker(player.Character.Id.Entry);
-            if (worker == null || reward._cards.Count == 0) return null;
+            if (reward._cards.Count == 0) return null;
 
             var options = reward._cards.ToArray();
             var alternatives = CardRewardAlternative.Generate(reward).ToArray();
@@ -115,15 +129,10 @@ internal sealed partial class CoopBotIntegration
                 decision.Choices.Add(new("", static () => Task.CompletedTask) { Kind = ActionKind.CardRewardAlt, Key = Vocab.Alt(alternative.OptionId) });
 
             if (decision.Choices.Count < 2) return null;
-            var frame = SpireNetObservation.Build(view, decision, run, player, context);
-            var prediction = await Task.Run(() => worker.Worker.Infer(worker.Model.Character, frame, worker.Options))
-                .WaitAsync(TimeSpan.FromMilliseconds(1500));
-            if (!AdvisorSettings.EnableTeammateSpireNet || !ReferenceEquals(run, RunManager.Instance.DebugOnlyGetState()) ||
-                !ReferenceEquals(activeReward(player.NetId), reward) ||
-                !reward._cards.Select(option => option.Card).SequenceEqual(options.Select(option => option.Card), ReferenceEqualityComparer.Instance) ||
-                prediction.Scores.Length != decision.Choices.Count || prediction.Scores.Any(score => !double.IsFinite(score))) return null;
+            var selected = await ScoreNow(run, player, decision, context);
+            if (selected == null || !ReferenceEquals(activeReward(player.NetId), reward) ||
+                !reward._cards.Select(option => option.Card).SequenceEqual(options.Select(option => option.Card), ReferenceEqualityComparer.Instance)) return null;
 
-            var selected = decision.Choices[Array.IndexOf(prediction.Scores, prediction.Scores.Max())];
             int index = selected.Kind == ActionKind.PickCardReward
                 ? Array.FindIndex(options, option => ReferenceEquals(option.Card, selected.A))
                 : Array.FindIndex(alternatives, alternative => Vocab.Alt(alternative.OptionId) == selected.Key) + options.Length;
@@ -131,8 +140,6 @@ internal sealed partial class CoopBotIntegration
             var label = selected.Kind == ActionKind.PickCardReward ? options[index].Card.Id.Entry : alternatives[index - options.Length].OptionId;
             GD.Print($"[AlphaDefectAdvisor] SpireNet teammate {player.NetId} card reward: {label}.");
             return PlayerChoiceResult.FromIndex(index);
-        } catch (TimeoutException) {
-            return null;
         } catch (Exception error) {
             GD.PushWarning("[AlphaDefectAdvisor] Teammate reward deferred to Co-op Bots: " + error.GetBaseException().Message);
             return null;

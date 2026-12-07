@@ -55,7 +55,7 @@ internal static class SpireNetObservation
     }
 
     internal static byte[] Build(S.RunSession view, S.Decision decision, RunState run, Player player,
-        CardRewardContext? reward = null)
+        object? context = null)
     {
         var episode = Episodes.GetValue(run, static state => new RunContext(state));
         int seat = episode.SelectView(run.GetPlayerSlotIndex(player));
@@ -65,7 +65,7 @@ internal static class SpireNetObservation
         encoder.Options.ViewSeat = encoder.Options.ViewMode == 1 ? seat : -1;
         episode.Counters.Refresh(run);
         var screen = ActiveScreenContext.Instance.GetCurrentScreen();
-        if (decision.Kind == S.DecisionKind.CardSelect) {
+        if (decision.Kind == S.DecisionKind.CardSelect && context == null) {
             var snapshot = Screens.SelectionOf(decision);
             if (snapshot == null || !ReferenceEquals(snapshot.Screen,screen) || view.Selecting == null ||
                 !snapshot.Options.SequenceEqual(view.Selecting.Options,ReferenceEqualityComparer.Instance) ||
@@ -73,7 +73,7 @@ internal static class SpireNetObservation
                 throw new SelectionChanged("Selection changed before encoding");
         }
         var ordinals = new Dictionary<CardModel, int>(ReferenceEqualityComparer.Instance);
-        var native = CreateDecision(episode, view, decision, screen, ordinals, player, reward);
+        var native = CreateDecision(episode, view, decision, screen, ordinals, player, context);
         native.ActingSeat = seat;
         native.Episode = episode;
         var seenSelections = new HashSet<int>();
@@ -111,7 +111,7 @@ internal static class SpireNetObservation
     }
 
     static Decision CreateDecision(RunContext episode, S.RunSession view, S.Decision decision, IScreenContext? screen,
-        Dictionary<CardModel, int> ordinals, Player player, CardRewardContext? reward)
+        Dictionary<CardModel, int> ordinals, Player player, object? context)
     {
         var run = episode.Run;
         switch (decision.Kind) {
@@ -122,7 +122,9 @@ internal static class SpireNetObservation
                 map.Travelable.AddRange(decision.Choices.Where(c => c.Kind == K.MapMove).Select(c => (MapPoint)c.A!));
                 return new(D.Map, null, context: map);
             case S.DecisionKind.CardSelect:
-                var selection = Selection(episode, view, screen!, ordinals, player);
+                var selection = context is CardSelectContext nativeSelection ? nativeSelection : Selection(episode, view, screen!, ordinals, player);
+                if (context is CardSelectContext)
+                    for (int i = 0; i < selection.Options.Count; i++) ordinals.Add(selection.Options[i], i);
                 return new(D.CardSelect, null, subKind: (int)selection.Kind, context: selection);
             case S.DecisionKind.Event:
                 var ev = RunManager.Instance.EventSynchronizer.GetEventForPlayer(player);
@@ -136,7 +138,7 @@ internal static class SpireNetObservation
                 }
                 return new(D.Event, null, context: page);
             case S.DecisionKind.CardReward:
-                if (reward != null) return new(D.CardReward, null, context: reward);
+                if (context is CardRewardContext reward) return new(D.CardReward, null, context: reward);
                 var cards = (NCardRewardSelectionScreen)screen!;
                 return new(D.CardReward, null, context: new CardRewardContext {
                     Reward = (S.RewardsFlow.ActiveChoice as CardReward)!,
@@ -145,16 +147,19 @@ internal static class SpireNetObservation
             case S.DecisionKind.Rewards:
                 return new(D.Reward, null, context: new RewardContext { Set = S.RewardsFlow.Pending!.Set });
             case S.DecisionKind.Shop:
+                if (context is ShopContext shop) return new(D.Shop, null, context: shop);
                 return new(D.Shop, null, context: new ShopContext {
                     Inventory = ((NMerchantInventory)screen!).Inventory!, FakeMerchant = run.CurrentRoom is EventRoom
                 });
             case S.DecisionKind.RestSite:
+                if (context is RestContext rest) return new(D.Rest, null, context: rest);
                 return new(D.Rest, null, context: new RestContext {
                     Options = RunManager.Instance.RestSiteSynchronizer.GetLocalOptions(),
                     Successes = decision.Choices.Any(c => c.Kind == K.Leave) ? 1 : 0
                 });
             case S.DecisionKind.Treasure:
                 var phase = decision.Choices.Any(c => c.Kind == K.OpenChest) ? TreasurePhase.Chest : TreasurePhase.Relic;
+                if (context is TreasureContext treasure) return new(D.Treasure, null, subKind: (int)phase, context: treasure);
                 return new(D.Treasure, null, subKind: (int)phase, context: new TreasureContext {
                     Room = (TreasureRoom)run.CurrentRoom!,
                     Relics = decision.Choices.Where(c => c.Kind == K.PickRelic).Select(c => (RelicModel)c.A!).ToArray()
