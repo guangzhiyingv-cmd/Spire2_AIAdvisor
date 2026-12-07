@@ -54,7 +54,8 @@ internal static class SpireNetObservation
         return Build(view, decision, run, player);
     }
 
-    internal static byte[] Build(S.RunSession view, S.Decision decision, RunState run, Player player)
+    internal static byte[] Build(S.RunSession view, S.Decision decision, RunState run, Player player,
+        CardRewardContext? reward = null)
     {
         var episode = Episodes.GetValue(run, static state => new RunContext(state));
         int seat = episode.SelectView(run.GetPlayerSlotIndex(player));
@@ -72,7 +73,7 @@ internal static class SpireNetObservation
                 throw new SelectionChanged("Selection changed before encoding");
         }
         var ordinals = new Dictionary<CardModel, int>(ReferenceEqualityComparer.Instance);
-        var native = CreateDecision(episode, view, decision, screen, ordinals, player);
+        var native = CreateDecision(episode, view, decision, screen, ordinals, player, reward);
         native.ActingSeat = seat;
         native.Episode = episode;
         var seenSelections = new HashSet<int>();
@@ -110,7 +111,7 @@ internal static class SpireNetObservation
     }
 
     static Decision CreateDecision(RunContext episode, S.RunSession view, S.Decision decision, IScreenContext? screen,
-        Dictionary<CardModel, int> ordinals, Player player)
+        Dictionary<CardModel, int> ordinals, Player player, CardRewardContext? reward)
     {
         var run = episode.Run;
         switch (decision.Kind) {
@@ -135,6 +136,7 @@ internal static class SpireNetObservation
                 }
                 return new(D.Event, null, context: page);
             case S.DecisionKind.CardReward:
+                if (reward != null) return new(D.CardReward, null, context: reward);
                 var cards = (NCardRewardSelectionScreen)screen!;
                 return new(D.CardReward, null, context: new CardRewardContext {
                     Reward = (S.RewardsFlow.ActiveChoice as CardReward)!,

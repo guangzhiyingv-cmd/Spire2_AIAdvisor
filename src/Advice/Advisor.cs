@@ -49,12 +49,12 @@ public static class Advisor
         try {
             var tree = (SceneTree)Engine.GetMainLoop();
             var runtime = RuntimeFiles.Mod;
-            var controller = new Controller(tree, runtime);
-            tree.ProcessFrame += controller.Update;
-            tree.Root.TreeExiting += controller.Close;
 #if !STS2_STABLE
             Optional("Co-op Bots integration", () => CoopBotIntegration.Install(tree, runtime));
 #endif
+            var controller = new Controller(tree, runtime);
+            tree.ProcessFrame += controller.Update;
+            tree.Root.TreeExiting += controller.Close;
             GD.Print("[AlphaDefectAdvisor] Ready · " + runtime);
         } catch (Exception ex) {
             RecentErrors.Record("AI 面板启动","请核对游戏和模组版本，运行对应的安装器后重启。",ex);
