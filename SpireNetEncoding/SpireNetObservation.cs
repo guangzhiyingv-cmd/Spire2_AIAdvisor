@@ -51,6 +51,11 @@ internal static class SpireNetObservation
     {
         var run = S.RunSession.State;
         var player = S.RunSession.TryAdvicePlayer(run) ?? throw new InvalidOperationException("Local player unavailable");
+        return Build(view, decision, run, player);
+    }
+
+    internal static byte[] Build(S.RunSession view, S.Decision decision, RunState run, Player player)
+    {
         var episode = Episodes.GetValue(run, static state => new RunContext(state));
         int seat = episode.SelectView(run.GetPlayerSlotIndex(player));
         int flags = FlagsFor(player.Character.Id.Entry);

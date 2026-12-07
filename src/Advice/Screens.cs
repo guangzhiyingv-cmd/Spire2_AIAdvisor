@@ -125,18 +125,18 @@ internal static class Screens
         return d;
     }
 
-    static Decision? Combat(Player me, bool spireNet)
+    internal static Decision? Combat(Player me, bool spireNet, bool localSeat = true)
     {
         if (me.PlayerCombatState is not { Phase: PlayerTurnPhase.Play } pcs) return null;
         var manager = CombatManager.Instance;
         var run = RunManager.Instance;
         if (CombatReadiness.Engine(manager, run, out _) != SpireHost.Driver.NotReady.Ready ||
-            CombatReadiness.Seat(manager, run, me, true) != SpireHost.Driver.NotReady.Ready) return null;
+            CombatReadiness.Seat(manager, run, me, localSeat) != SpireHost.Driver.NotReady.Ready) return null;
         var combat = spireNet ? new SpireHost.Driver.CombatContext() : null;
         var seat = combat?.SeatSlot(RunSession.State.GetPlayerSlotIndex(me), me);
         var d = new Decision(DecisionKind.Combat) { CombatContext = combat, Context = (Ui.Chinese ? $"第{pcs.TurnNumber}回合" : $"Turn {pcs.TurnNumber}") };
         var creatures = me.Creature.CombatState!.Creatures.Where(c => c.IsAlive).ToList();
-        var hand = NPlayerHand.Instance!.ActiveHolders.Select(h => h.CardModel).ToList();
+        var hand = localSeat ? NPlayerHand.Instance!.ActiveHolders.Select(h => h.CardModel).ToList() : [];
         foreach (var c in pcs.Hand.Cards)
         {
             bool playable = c.CanPlay(out var reason, out _);

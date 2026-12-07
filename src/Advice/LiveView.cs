@@ -17,12 +17,10 @@ public sealed partial class RunSession
             !ReferenceEquals(state, manager.DebugOnlyGetState())) return null;
         return LocalContext.IsMe(players[0]) ? players[0] : null;
     }
-    internal static bool WorkshopMultiplayer { get; set; }
-
     public static Player? TryAdvicePlayer(RunState? state)
     {
         var manager = RunManager.Instance;
-        if (WorkshopMultiplayer && manager.NetService?.Type is NetGameType.Host or NetGameType.Client)
+        if (manager.NetService?.Type is NetGameType.Host or NetGameType.Client)
             return state != null && ReferenceEquals(state, manager.DebugOnlyGetState()) && LocalContext.NetId is ulong id
                 ? state.GetPlayer(id) : null;
         return TrySoloPlayer(state);

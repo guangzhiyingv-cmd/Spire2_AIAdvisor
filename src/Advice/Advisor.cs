@@ -21,11 +21,7 @@ namespace AlphaDefectAdvisor;
 [ModInitializer(nameof(Initialize))]
 public static class Advisor
 {
-    public static void InitializeWorkshop()
-    {
-        RunSession.WorkshopMultiplayer = true;
-        Initialize();
-    }
+    public static void InitializeWorkshop() => Initialize();
 
     public static void Initialize()
     {
@@ -56,6 +52,9 @@ public static class Advisor
             var controller = new Controller(tree, runtime);
             tree.ProcessFrame += controller.Update;
             tree.Root.TreeExiting += controller.Close;
+#if !STS2_STABLE
+            Optional("Co-op Bots integration", () => CoopBotIntegration.Install(tree, runtime));
+#endif
             GD.Print("[AlphaDefectAdvisor] Ready · " + runtime);
         } catch (Exception ex) {
             RecentErrors.Record("AI 面板启动","请核对游戏和模组版本，运行对应的安装器后重启。",ex);

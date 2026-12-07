@@ -20,6 +20,9 @@ internal sealed partial class AdvisorSettings : SimpleModConfig
     static int transparency = 20;
     internal static event Action<int>? TransparencyChanged;
     public static bool EnableAnalysis { get; set; } = true;
+#if !STS2_STABLE
+    public static bool EnableTeammateSpireNet { get; set; } = true;
+#endif
     public static bool ShowWinEstimate { get; set; } = true;
     public static bool ShowEnemyHighlight { get; set; } = true;
     public static bool ShowCardHighlight { get; set; } = true;
