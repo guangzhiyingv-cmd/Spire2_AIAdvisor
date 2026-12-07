@@ -81,7 +81,14 @@ internal sealed partial class CoopBotIntegration
     private async Task<PlayerChoiceResult> AnswerReward(NetHostGameService host, RunState run, CardReward reward, uint choiceId)
     {
         var player = reward.Player;
-        var result = await ScoreReward(run, reward) ?? await legacyReward(player, reward);
+        var result = await ScoreReward(run, reward);
+        if (result == null) {
+            try { result = await legacyReward(player, reward); }
+            catch (Exception error) {
+                GD.PushWarning("[AlphaDefectAdvisor] Co-op Bots reward fallback failed: " + error.GetBaseException().Message);
+                result = PlayerChoiceResult.FromIndex(reward.CanSkip || reward._cards.Count == 0 ? null : 0);
+            }
+        }
         if (!host.IsConnected || !ReferenceEquals(run, RunManager.Instance.DebugOnlyGetState())) return result;
 
         var message = new PlayerChoiceMessage { choiceId = choiceId, result = result.ToNetData() };
